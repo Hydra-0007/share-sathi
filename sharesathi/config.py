@@ -23,7 +23,7 @@ class Settings:
     telegram_api_url: str
     indices_interval: int  # seconds between index updates in market hours
     stocks_interval: int  # seconds between full stock scans in market hours
-    idle_interval: int  # seconds between updates while the market is closed
+    idle_interval: int  # seconds between checks while the market is closed
 
     @property
     def db_path(self) -> Path:

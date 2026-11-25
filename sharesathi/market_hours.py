@@ -69,6 +69,14 @@ class MarketCalendar:
                 return candidate
         raise ValueError("No trading day in the next month. Check holidays.json.")
 
+    def previous_trading_day(self, day: date) -> date:
+        """The last trading day before `day`."""
+        for offset in range(1, 32):
+            candidate = day - timedelta(days=offset)
+            if self.is_trading_day(candidate):
+                return candidate
+        raise ValueError("No trading day in the past month. Check holidays.json.")
+
     def status(self, now: datetime) -> MarketStatus:
         now = now.astimezone(IST)
         today, clock = now.date(), now.time()
@@ -108,6 +116,14 @@ class MarketCalendar:
         """True while NSE publishes new prices: 9:00 to 16:05 on trading days."""
         now = now.astimezone(IST)
         return self.is_trading_day(now.date()) and PRE_OPEN_START <= now.time() < COLLECT_END
+
+    def last_collect_end(self, now: datetime) -> datetime:
+        """When the latest finished collect window ended (16:05 on a trading day)."""
+        now = now.astimezone(IST)
+        today = now.date()
+        if self.is_trading_day(today) and now.time() >= COLLECT_END:
+            return _at(today, COLLECT_END)
+        return _at(self.previous_trading_day(today), COLLECT_END)
 
     def next_collect_start(self, now: datetime) -> datetime:
         now = now.astimezone(IST)

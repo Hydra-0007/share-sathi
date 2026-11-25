@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.14" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      # The tests run inside a .venv like the one start.bat makes. On Windows, that
+      # .venv's python.exe is a small launcher that starts the real Python as a second
+      # process, and stopping the app has to work in exactly that setup.
+      - name: Create .venv the way start.bat does
+        run: python -m venv .venv
+      - name: Install packages
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
+          echo "VENV_PYTHON=$py" >> "$GITHUB_ENV"
+          "$py" -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - name: Run tests
+        shell: bash
+        run: '"$VENV_PYTHON" -m pytest -v'

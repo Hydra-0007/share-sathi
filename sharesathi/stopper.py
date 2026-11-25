@@ -1,10 +1,18 @@
 """Stopping the app cleanly from another window (stop.bat).
 
-How it works: while the app runs, it keeps data/sharesathi.pid with its own
-process id. `stop.bat` creates data/stop.request. The running app sees that
-file within a couple of seconds, deletes it, and shuts down on its own, so
-nothing is cut off in the middle. If the app does not answer (it crashed or
-hung), the stop command ends the process instead.
+How it works: while the app runs, it holds a lock on data/sharesathi.lock. The
+operating system lets go of that lock when the app's process ends, even after a
+crash, so "is the lock taken?" tells whether the app is running.
+
+stop.bat creates data/stop.request. The running app sees that file within a
+couple of seconds, deletes it, and shuts down on its own, so nothing is cut off
+in the middle. If the app does not answer (it hung), the stop command ends the
+process whose id is in data/sharesathi.pid. The app writes that file right
+after it takes the lock, so while the lock is held the id belongs to the app
+and not to some other program.
+
+(Comparing program paths does not work for this on Windows: there, .venv's
+python.exe only starts the real Python as a second process.)
 """
 
 from __future__ import annotations
@@ -17,8 +25,8 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 log = logging.getLogger(__name__)
 
@@ -31,10 +39,61 @@ class StopRequested(Exception):
     """stop.bat asked the app to shut down."""
 
 
-@dataclass(frozen=True)
-class AppProcess:
-    pid: int
-    exe: str
+class InstanceLock:
+    """Lets only one copy of the app run, and tells stop.bat whether it runs."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._file: IO[bytes] | None = None
+
+    def acquire(self) -> bool:
+        handle = open(self._path, "a+b")  # noqa: SIM115 - stays open while the app runs
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        self._file = handle
+        return True
+
+    def release(self) -> None:
+        """Let go of the lock now, instead of whenever the operating system gets to it."""
+        handle, self._file = self._file, None
+        if handle is None:
+            return
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass  # closing the file below releases it anyway
+        finally:
+            handle.close()
+
+
+def app_is_running(lock_path: Path) -> bool:
+    """True while a copy of the app holds the lock."""
+    if not lock_path.exists():
+        return False  # the app creates the file when it starts
+    probe = InstanceLock(lock_path)
+    if probe.acquire():
+        probe.release()
+        return False
+    return True
 
 
 # ---------- used by the running app ----------
@@ -43,9 +102,7 @@ class AppProcess:
 def write_pid_file(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")
-    temp.write_text(
-        json.dumps({"pid": os.getpid(), "exe": sys.executable}), encoding="utf-8"
-    )
+    temp.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
     os.replace(temp, path)
 
 
@@ -66,123 +123,80 @@ async def watch_for_stop(stop_path: Path) -> None:
 # ---------- used by "python -m sharesathi --stop" ----------
 
 
-def request_stop(pid_path: Path, stop_path: Path) -> int:
+def request_stop(lock_path: Path, pid_path: Path, stop_path: Path) -> int:
     """Stop the running app. Returns the exit code for stop.bat."""
-    app = _read_pid_file(pid_path)
-    if app is None or not _is_running(app):
+    if not app_is_running(lock_path):
         print("Share Sathi chal nahi raha. Kuch band karne ki zaroorat nahi.")
         _clean_up(pid_path, stop_path)
         return 0
 
-    print(f"Share Sathi ko band karne ko kaha ja raha hai (PID {app.pid})...")
+    print("Share Sathi ko band karne ko kaha ja raha hai...")
     try:
-        stop_path.parent.mkdir(parents=True, exist_ok=True)
         stop_path.write_text("stop", encoding="utf-8")
     except OSError as exc:
         print(f"Stop file nahi bana paye: {exc}")
         return 1
 
-    if _wait_until_gone(app, WAIT_FOR_CLEAN_EXIT):
+    if _wait_until_stopped(lock_path, WAIT_FOR_CLEAN_EXIT):
         print("Share Sathi band ho gaya. Telegram par messages ab nahi aayenge.")
         _clean_up(pid_path, stop_path)
         return 0
 
     print("App jawab nahi de raha, isliye use rokna pad raha hai...")
     stop_path.unlink(missing_ok=True)
-    if not _force_stop(app):
-        print(
-            "Band nahi kar paye. Share Sathi wali kaali window khud band kar do, "
-            "ya usme Ctrl+C dabao."
-        )
-        return 1
-    if _wait_until_gone(app, WAIT_AFTER_FORCE):
+    pid = _read_pid(pid_path)
+    # Check the lock again just before: if the app has ended in the meantime,
+    # its process id may already belong to another program.
+    if pid is not None and app_is_running(lock_path):
+        _force_stop(pid, lock_path)
+    if _wait_until_stopped(lock_path, WAIT_AFTER_FORCE):
         print("Share Sathi band ho gaya.")
         _clean_up(pid_path, stop_path)
         return 0
-    print("Band nahi kar paye. Share Sathi wali kaali window khud band kar do.")
+    print(
+        "Band nahi kar paye. Share Sathi wali kaali window khud band kar do, "
+        "ya usme Ctrl+C dabao."
+    )
     return 1
 
 
-def _read_pid_file(path: Path) -> AppProcess | None:
+def _read_pid(path: Path) -> int | None:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        pid = json.loads(path.read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError, AttributeError):
         return None
-    pid, exe = raw.get("pid"), raw.get("exe")
-    if not isinstance(pid, int) or pid <= 0 or not isinstance(exe, str) or not exe:
-        return None
-    return AppProcess(pid=pid, exe=exe)
+    return pid if isinstance(pid, int) and pid > 0 else None
 
 
-def _is_running(app: AppProcess) -> bool:
-    """True only if that process id is still OUR app.
-
-    Windows gives process ids to new programs after old ones end, so the id
-    alone is not enough. We also check that the program behind it is the same
-    python.exe that wrote the file.
-    """
-    running = _process_exe(app.pid)
-    if running is None:
-        return False
-    try:
-        return os.path.samefile(running, app.exe)
-    except OSError:
-        return running.lower() == app.exe.lower()
-
-
-def _process_exe(pid: int) -> str | None:
-    """The program file a running process id belongs to, or None if it is gone."""
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        access = 0x1000  # PROCESS_QUERY_LIMITED_INFORMATION
-        handle = kernel32.OpenProcess(access, False, pid)
-        if not handle:
-            return None
-        try:
-            size = wintypes.DWORD(1024)
-            buffer = ctypes.create_unicode_buffer(size.value)
-            if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
-                return None
-            return buffer.value or None
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        return os.readlink(f"/proc/{pid}/exe")
-    except OSError:
-        return None
-
-
-def _force_stop(app: AppProcess) -> bool:
-    """End the process when it does not shut down on its own."""
+def _force_stop(pid: int, lock_path: Path) -> None:
+    """End the app's process when it does not shut down on its own."""
     if sys.platform == "win32":
         try:
             # /T also stops anything the app started. /F works even on a frozen app.
-            result = subprocess.run(
-                ["taskkill", "/PID", str(app.pid), "/T", "/F"], capture_output=True, timeout=20
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                timeout=20,
+                check=False,
             )
         except (OSError, subprocess.SubprocessError):
-            return False
-        return result.returncode == 0
+            pass
+        return
     try:
-        os.kill(app.pid, signal.SIGTERM)
-        if _wait_until_gone(app, 5.0):
-            return True
-        os.kill(app.pid, signal.SIGKILL)  # frozen or ignoring us
+        os.kill(pid, signal.SIGTERM)
+        if not _wait_until_stopped(lock_path, 5.0):
+            os.kill(pid, signal.SIGKILL)  # frozen or ignoring us
     except OSError:
-        return False
-    return True
+        pass
 
 
-def _wait_until_gone(app: AppProcess, seconds: float) -> bool:
+def _wait_until_stopped(lock_path: Path, seconds: float) -> bool:
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if not _is_running(app):
-            return True
+    while app_is_running(lock_path):
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(0.25)
-    return not _is_running(app)
+    return True
 
 
 def _clean_up(pid_path: Path, stop_path: Path) -> None:

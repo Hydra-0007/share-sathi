@@ -8,17 +8,26 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import IO
 
 from . import __version__
 from .app import run
-from .config import load_settings
+from .config import Settings, load_settings
 from .market_hours import MarketCalendar
-from .stopper import StopRequested, remove_pid_file, request_stop, write_pid_file
+from .stopper import (
+    InstanceLock,
+    StopRequested,
+    remove_pid_file,
+    request_stop,
+    write_pid_file,
+)
 from .telegram_api import TelegramTokenError
 from .telegram_setup import ensure_config
 
 log = logging.getLogger("sharesathi")
+
+# Exit code when another copy is running. start.bat keeps its window open for it,
+# so the message can be read.
+ALREADY_RUNNING = 3
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,14 +44,30 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = load_settings()
     if args.stop:
-        return request_stop(settings.pid_path, settings.stop_request_path)
+        return request_stop(settings.lock_path, settings.pid_path, settings.stop_request_path)
 
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    lock = _InstanceLock(settings.lock_path)
+    lock = InstanceLock(settings.lock_path)
     if not lock.acquire():
         print("Share Sathi pehle se chal raha hai. Doosri kaali window dekho, ya Telegram par /market bhejo.")
-        return 0
+        return ALREADY_RUNNING
+    # A stop file left over from last time must not stop us right away.
+    settings.stop_request_path.unlink(missing_ok=True)
+    # Written right after taking the lock, so stop.bat can trust the process id in
+    # it for as long as the lock is held, even during the first-time Telegram setup.
+    write_pid_file(settings.pid_path)
+    try:
+        return _run_app(settings)
+    except Exception:
+        # Without this, the reason for a crash would be only in the console window.
+        log.exception("Share Sathi stopped because of an unexpected error")
+        return 1
+    finally:
+        remove_pid_file(settings.pid_path)
+        lock.release()
 
+
+def _run_app(settings: Settings) -> int:
     _setup_logging(settings.log_path)
     try:
         calendar = MarketCalendar.from_file(settings.holidays_file)
@@ -56,9 +81,6 @@ def main(argv: list[str] | None = None) -> int:
         "Share Sathi chal raha hai. Ye window khuli rehne do. Minimize kar sakte ho.\n"
         "Band karne ke liye stop.bat chalao, ya is window me Ctrl+C dabao.\n"
     )
-    # A stop file left over from last time must not stop us right away.
-    settings.stop_request_path.unlink(missing_ok=True)
-    write_pid_file(settings.pid_path)
     try:
         asyncio.run(run(settings, calendar, config))
     except (KeyboardInterrupt, StopRequested):
@@ -70,35 +92,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{settings.telegram_file} file delete karo aur start.bat dobara chalao."
         )
         return 1
-    finally:
-        remove_pid_file(settings.pid_path)
     return 0
-
-
-class _InstanceLock:
-    """Lets only one copy of the app run. Windows releases the lock when the app closes."""
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-        self._file: IO[bytes] | None = None
-
-    def acquire(self) -> bool:
-        handle = open(self._path, "a+b")  # noqa: SIM115 - stays open while the app runs
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            handle.close()
-            return False
-        self._file = handle
-        return True
 
 
 def _setup_logging(path: Path) -> None:

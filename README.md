@@ -74,7 +74,7 @@ Jab bhi app band karna ho, folder me **stop.bat** par double-click karo.
 - "Share Sathi band ho gaya" message aane ke baad Telegram par koi message nahi aayega. Dobara chalu karne ke liye start.bat chalao.
 - App pehle se band ho to stop.bat bata dega ki kuch band karne ki zaroorat nahi hai.
 - App atak gaya ho ya jawab na de, to stop.bat 20 second intezaar karke use zabardasti rok deta hai.
-- stop.bat sirf Share Sathi ko band karta hai. Wo PID ke saath ye bhi check karta hai ki wo wahi python hai jo app chala raha tha, isliye koi doosra program galti se band nahi hota.
+- stop.bat sirf Share Sathi ko band karta hai. Chalta hua app `data\sharesathi.lock` file par lock rakhta hai, aur stop.bat isi lock se pehchanta hai ki app chal raha hai. Lock na mile to wo kisi program ko haath nahi lagata, isliye koi doosra program galti se band nahi hota.
 
 Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono me data ka nuksaan nahi hota.
 
@@ -91,7 +91,7 @@ Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono
 | Kuch aur | `data\sharesathi.log` file bhejo. Usme app ke saare messages hote hain. |
 
 ## Har saal: NSE holiday list
-`sharesathi\holidays.json` me NSE ki trading holidays hain (abhi 2026 ki). NSE har saal December ke aaspaas agle saal ki list deta hai. Nayi list aane par usi format me file me jod do. List na ho to app har weekday ko trading day maanta hai, aur messages me warning aati hai.
+`sharesathi\holidays.json` me NSE ki trading holidays hain (abhi 2026 ki). NSE har saal December ke aaspaas agle saal ki list deta hai. Nayi list aane par usi format me file me jod do. List na ho to app har weekday ko trading day maanta hai, aur Telegram messages (subah ki report, /market, app chalu hone ka message) me warning aati hai.
 
 ## Data kahan se aata hai
 
@@ -102,7 +102,7 @@ Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono
 | Company ke naam, aur ETF ko alag karna | NSE ki company list (`EQUITY_L.csv`), din me ek baar |
 | Market ka time aur chhutti | `sharesathi\holidays.json` |
 
-Market band ho to app har 30 minute me check karta hai. Poore trading day me lagbhag 54 MB internet lagta hai.
+Market band hone ke baad (4:05 PM) app ek baar aakhri data leta hai. Uske baad agle trading day 9:00 AM tak NSE se data nahi maangta, kyunki tab tak data badalta nahi. Poore trading day me lagbhag 54 MB internet lagta hai.
 
 ## Code ka structure
 
@@ -110,6 +110,9 @@ Market band ho to app har 30 minute me check karta hai. Poore trading day me lag
 start.bat              app chalu karo (double-click)
 stop.bat               app band karo (double-click)
 requirements.txt       Python package (sirf httpx)
+requirements-dev.txt   tests ke liye: upar wala package aur pytest
+tests/                 tests (python -m pytest)
+.github/workflows/     GitHub par har push ke baad Windows aur Linux par tests
 sharesathi/
   __main__.py          shuruaat: python -m sharesathi
   stopper.py           stop.bat ka kaam: saaf band karna
@@ -129,6 +132,8 @@ sharesathi/
 ```
 
 Developer ke liye: `python -m sharesathi` app chalata hai, aur `python -m sharesathi --stop` use band karta hai (stop.bat yahi chalata hai).
+
+Tests chalane ke liye: `python -m pip install -r requirements-dev.txt`, phir `python -m pytest`. Tests NSE ya Telegram se baat nahi karte. Telegram ki jagah ek nakli local server use hota hai. GitHub Actions har push par yahi tests Windows aur Linux par chalata hai. Windows par wo start.bat aur stop.bat ko bhi chala ke dekhta hai.
 
 ## Aage ke steps
 2. Har share ka chart aur zyada detail
