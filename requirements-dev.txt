@@ -1,3 +1,4 @@
-# For developers: the app's packages plus the test runner.
+# For developers: the app's packages plus the test tools.
 -r requirements.txt
 pytest==9.2.0
+openpyxl==3.1.5  # only to make real Excel files for the holdings import tests

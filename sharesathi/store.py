@@ -1,14 +1,15 @@
 """Saves data in a SQLite file (data/sharesathi.db).
 
 It keeps the latest market data, so messages have data right after a restart,
-plus the watchlist, the price alerts and which automatic messages were sent.
+plus the watchlist, the price alerts, your holdings and which automatic
+messages were sent.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -46,6 +47,12 @@ CREATE TABLE IF NOT EXISTS marks (
     key   TEXT NOT NULL,
     value TEXT NOT NULL,
     PRIMARY KEY (day, key)
+);
+CREATE TABLE IF NOT EXISTS holdings (
+    symbol     TEXT PRIMARY KEY,
+    quantity   REAL NOT NULL CHECK (quantity > 0),
+    avg_price  REAL NOT NULL CHECK (avg_price >= 0),
+    updated_at TEXT NOT NULL
 );
 """
 
@@ -100,6 +107,11 @@ class Store:
         with self._connect() as db:
             return dict(db.execute("SELECT symbol, name FROM stocks"))
 
+    def isin_symbols(self) -> dict[str, str]:
+        """ISIN -> NSE symbol, from NSE's company list."""
+        with self._connect() as db:
+            return dict(db.execute("SELECT isin, symbol FROM stocks WHERE isin != ''"))
+
     def stocks_updated_at(self) -> datetime | None:
         value = self.get_meta("stocks_updated_at")
         return datetime.fromisoformat(value) if value else None
@@ -153,6 +165,60 @@ class Store:
     def delete_price_alert(self, alert_id: int) -> bool:
         with self._connect() as db:
             return db.execute("DELETE FROM price_alerts WHERE id = ?", (alert_id,)).rowcount > 0
+
+    # ---- your shares (a record only: nothing here places orders) ----
+
+    def holdings(self) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT symbol, quantity, avg_price FROM holdings ORDER BY symbol").fetchall()
+        return [{"symbol": r[0], "quantity": r[1], "avg_price": r[2]} for r in rows]
+
+    def replace_holdings(self, holdings: Iterable[Any], when: datetime) -> None:
+        """Make the record match a holdings statement: what is not in it was sold."""
+        with self._connect() as db:
+            db.execute("DELETE FROM holdings")
+            db.executemany(
+                "INSERT INTO holdings (symbol, quantity, avg_price, updated_at) VALUES (?, ?, ?, ?)",
+                [(h.symbol, h.quantity, h.avg_price, when.isoformat()) for h in holdings],
+            )
+
+    def record_buy(self, symbol: str, quantity: float, price: float, when: datetime) -> dict[str, Any]:
+        """Add a purchase. The average price becomes the cost of all shares over their number."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT quantity, avg_price FROM holdings WHERE symbol = ?", (symbol,)
+            ).fetchone()
+            held, avg = row if row else (0.0, 0.0)
+            total = held + quantity
+            new_avg = (held * avg + quantity * price) / total
+            db.execute(
+                "INSERT OR REPLACE INTO holdings (symbol, quantity, avg_price, updated_at) "
+                "VALUES (?, ?, ?, ?)",
+                (symbol, total, new_avg, when.isoformat()),
+            )
+        return {"symbol": symbol, "quantity": total, "avg_price": new_avg}
+
+    def record_sale(self, symbol: str, quantity: float | None, when: datetime) -> dict[str, Any] | None:
+        """Take shares out of the record. None for `quantity` means all of them.
+
+        Returns the holding as it was before, or None if there was none.
+        """
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT quantity, avg_price FROM holdings WHERE symbol = ?", (symbol,)
+            ).fetchone()
+            if row is None:
+                return None
+            held, avg = row
+            left = 0.0 if quantity is None else held - quantity
+            if left <= 1e-9:
+                db.execute("DELETE FROM holdings WHERE symbol = ?", (symbol,))
+            else:
+                db.execute(
+                    "UPDATE holdings SET quantity = ?, updated_at = ? WHERE symbol = ?",
+                    (left, when.isoformat(), symbol),
+                )
+        return {"symbol": symbol, "quantity": held, "avg_price": avg}
 
     # ---- marks: what was already sent on a given day ----
 

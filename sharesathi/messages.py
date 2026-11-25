@@ -8,6 +8,9 @@ from typing import Any
 
 from .collector import Collector
 from .market_hours import IST, MarketStatus
+from .portfolio import ImportResult, Position
+from .portfolio import positions as portfolio_positions
+from .portfolio import totals as portfolio_totals
 
 KEY_INDICES = (
     ("NIFTY 50", "NIFTY 50"),
@@ -278,7 +281,12 @@ NO_DATA = "NSE ka data abhi tak nahi aaya. Thodi der me dobara poochho."
 
 
 def market_report(
-    heading: str, now: datetime, status: MarketStatus, collector: Collector, watchlist: list[str]
+    heading: str,
+    now: datetime,
+    status: MarketStatus,
+    collector: Collector,
+    watchlist: list[str],
+    holdings: list[dict[str, Any]] | None = None,
 ) -> str:
     top = f"<b>{heading}</b>\n{status_block(status, now)}"
     if not collector.indices.data:
@@ -288,6 +296,7 @@ def market_report(
         overview_lines(collector),
         mover_lines(collector),
         sector_lines(collector),
+        portfolio_summary(positions(holdings or [], collector), now),
         watchlist_lines(watchlist, collector),
         data_time_line(collector),
     )
@@ -375,6 +384,113 @@ def startup_message(now: datetime, status: MarketStatus) -> str:
     return _join("✅ <b>Share Sathi chalu ho gaya.</b>", status_block(status, now), "Commands dekhne ke liye /help bhejo.")
 
 
+# ---------- your shares ----------
+
+NOT_AN_ORDER = "<i>Ye sirf aapka hisaab hai. Isse koi order nahi lagta.</i>"
+HOLDINGS_FILE_STEPS = (
+    "Groww app me Profile → Reports → Stock Holding Statement download karke yahan bhejo."
+)
+NO_HOLDINGS = (
+    "Abhi aapke record me koi share nahi hai.\n"
+    f"{HOLDINGS_FILE_STEPS}\n"
+    "Ya ek-ek share likho: <code>/buy TCS 10 3500</code> (10 share, ₹3,500 ke bhaav par)."
+)
+
+
+def rupees(value: float | None, decimals: int = 0, *, sign: bool = False) -> str:
+    """₹12,345, or with `sign` +₹12,345 and −₹12,345."""
+    if value is None:
+        return "–"
+    shown = round(value, decimals)
+    prefix = "−" if shown < 0 else ("+" if sign and shown > 0 else "")
+    return f"{prefix}₹{num(abs(value), decimals)}"
+
+
+def quantity(value: float) -> str:
+    return num(value, 0) if value == int(value) else f"{value:g}"
+
+
+def positions(holdings: list[dict[str, Any]], collector: Collector) -> list[Position]:
+    return portfolio_positions(holdings, collector.quotes, parse_time)
+
+
+def _day_label(rows: list[Position], now: datetime) -> str:
+    """'Aaj' while prices are from today, else the day they are from."""
+    times = [p.as_of for p in rows if p.as_of]
+    latest = max(times) if times else None
+    return "Aaj" if latest is None or latest.date() == now.date() else day(latest)
+
+
+def portfolio_summary(rows: list[Position], now: datetime) -> list[str]:
+    """Two lines for reports: today's change and the total profit or loss."""
+    total = portfolio_totals(rows)
+    if not total.priced:
+        return []
+    day_change = f"{rupees(total.day_change, sign=True)} ({pct(total.day_pct)})"
+    overall = f"{rupees(total.pnl, sign=True)} ({pct(total.pnl_pct)})"
+    line = f"{dot(total.day_change)} {_day_label(rows, now)}: {day_change} · Kul P&amp;L: {overall}"
+    return ["💼 <b>Aapka portfolio</b>", line]
+
+
+def position_line(row: Position) -> str:
+    head = f"<b>{esc(row.symbol)}</b> {quantity(row.quantity)} × {rupees(row.avg_price, 2)}"
+    if row.ltp is None:
+        return f"⚪ {head} · abhi price nahi hai"
+    return (
+        f"{dot(row.pnl)} {head} → {rupees(row.ltp, 2)} · "
+        f"{rupees(row.pnl, sign=True)} ({pct(row.pnl_pct)})"
+    )
+
+
+def portfolio_text(rows: list[Position], now: datetime) -> str:
+    if not rows:
+        return NO_HOLDINGS
+    total = portfolio_totals(rows)
+    top = ["💼 <b>Aapka portfolio</b>"]
+    if total.priced:
+        day_change = f"{rupees(total.day_change, sign=True)} ({pct(total.day_pct)})"
+        top += [
+            f"Lagaya: {rupees(total.invested)} · Abhi: {rupees(total.value)}",
+            f"{dot(total.pnl)} Kul P&amp;L: <b>{rupees(total.pnl, sign=True)}</b> ({pct(total.pnl_pct)})",
+            f"{dot(total.day_change)} {_day_label(rows, now)}: {day_change}",
+        ]
+    if total.priced < total.count:
+        top.append(f"{total.count - total.priced} share ka price nahi mila, wo total me nahi hain.")
+    times = [p.as_of for p in rows if p.as_of]
+    foot = [f"<i>Price: NSE, {when(max(times))}</i>"] if times else []
+    return _join(top, [position_line(p) for p in rows], foot + [NOT_AN_ORDER])
+
+
+def import_summary(result: ImportResult, rows: list[Position]) -> str:
+    total = portfolio_totals(rows)
+    lines = [f"✅ <b>{len(result.holdings)} share record me aa gaye.</b> Purana record isse badal diya."]
+    if total.priced:
+        lines.append(
+            f"Lagaya: {rupees(total.invested)} · Abhi: {rupees(total.value)} · "
+            f"P&amp;L: {rupees(total.pnl, sign=True)} ({pct(total.pnl_pct)})"
+        )
+    if result.unknown:
+        more = f" (aur {len(result.unknown) - 10})" if len(result.unknown) > 10 else ""
+        lines.append(
+            "Ye NSE par nahi mile, inhe chhod diya: " + esc(", ".join(result.unknown[:10])) + more
+        )
+    lines += ["Poora haal: /portfolio", NOT_AN_ORDER]
+    return "\n".join(lines)
+
+
+def no_holdings_table(preview: list[list[str]]) -> str:
+    need = (
+        "Is file me shares ki table nahi mili. Usme ye columns chahiye: "
+        "share ka naam (ya ISIN ya symbol), quantity, aur average price."
+    )
+    lines = [need]
+    if preview:
+        lines.append("File ki pehli lines:")
+        lines += [f"<code>{esc(' | '.join(row))}</code>" for row in preview]
+    lines.append(HOLDINGS_FILE_STEPS)
+    return "\n".join(lines)
+
+
 def help_text(move_threshold: float) -> str:
     move = f"{move_threshold:g}%" if move_threshold > 0 else "band"
     return _join(
@@ -382,6 +498,10 @@ def help_text(move_threshold: float) -> str:
             "<b>Share Sathi commands</b>",
             "/market – abhi market ka haal",
             "/price TCS – kisi share ka price. Sirf <code>TCS</code> likhna bhi chalega",
+            "/portfolio – aapke shares aur unka P&amp;L",
+            "/buy TCS 10 3500 – record me share jodo (10 share, ₹3,500 par)",
+            "/sell TCS 5 – record se share hatao (<code>/sell TCS all</code> se saare)",
+            "Groww ka Stock Holding Statement file bhejo – saare shares ek saath record me",
             "/watchlist – aapki list ke shares",
             "/add TCS INFY – list me share jodo",
             "/remove TCS – list se share hatao",
@@ -394,8 +514,9 @@ def help_text(move_threshold: float) -> str:
             "<b>Apne aap aane wale messages</b>",
             "8:45 AM – subah ki report",
             "9:20 AM – market khulne ke baad ka haal",
-            "3:45 PM – market band hone ki report",
+            "3:45 PM – market band hone ki report, aapke portfolio ke saath",
             f"Market time me – watchlist share {move} hile, NIFTY 50 har 1% hile, ya aapka price alert lage",
         ],
-        "<i>Data NSE ka hai, 1–3 minute late. Ye investment advice nahi hai.</i>",
+        "<i>Data NSE ka hai, 1–3 minute late. /buy aur /sell sirf hisaab rakhte hain, "
+        "koi order nahi lagate. Ye investment advice nahi hai.</i>",
     )

@@ -8,7 +8,7 @@ NSE share market ka personal Telegram bot. Ye aapke Windows computer par chalta 
 |---|---|
 | 8:45 AM | Subah ki report: market khulega ya chhutti hai, pichla close, aur aapki watchlist |
 | 9:20 AM | Market khulne ke baad ka haal |
-| 3:45 PM | Market band hone ki report: index, breadth, top gainers/losers, sectors, watchlist |
+| 3:45 PM | Market band hone ki report: index, breadth, top gainers/losers, sectors, aapka portfolio, watchlist |
 | Market time me | Aapka price alert lage, watchlist ka share set kiye % se zyada hile, ya NIFTY 50 har 1% hile |
 
 Chhutti ke din subah ek chhota message aata hai ki aaj market band hai. NSE se data na aaye to bhi message aata hai, aur data wapas aane par bhi.
@@ -19,6 +19,9 @@ Chhutti ke din subah ek chhota message aata hai ki aaj market band hai. NSE se d
 |---|---|
 | `/market` | Abhi market ka poora haal |
 | `/price TCS` | Share ka price. Sirf `TCS` likhna bhi chalega. Naam se bhi: `hdfc bank` |
+| `/portfolio` | Aapke shares, lagaya paisa, abhi ki value, aur P&L |
+| `/buy TCS 10 3500` | Record me share jodo: 10 share, ₹3,500 par |
+| `/sell TCS 5` | Record se 5 share hatao (`/sell TCS all` se saare). Bhaav bhi likho to munafa/nuksaan dikhega: `/sell TCS 5 4100` |
 | `/watchlist` | Aapki list ke shares |
 | `/add TCS INFY` | Watchlist me share jodo |
 | `/remove TCS` | Watchlist se share hatao |
@@ -29,6 +32,10 @@ Chhutti ke din subah ek chhota message aata hai ki aaj market band hai. NSE se d
 | `/help` | Saare commands |
 
 Bot sirf aapke Telegram account se baat karta hai. Koi aur aapke bot ko message bhejega to koi jawab nahi jayega.
+
+**Apne saare shares ek saath jodo:** Groww app me Profile → Reports → Stock Holding Statement download karo, aur wo file Telegram par bot ko bhej do. Bot usme se har share, quantity aur average price padh leta hai, aur aapka purana record usse badal deta hai. Excel (.xlsx) aur CSV file chalti hai. Doosre broker ki holdings file bhi chalegi, agar usme share ka naam (ya ISIN ya symbol), quantity aur average price ke columns hon. File na padhi jaye to bot batata hai ki file me kya mila.
+
+> `/buy`, `/sell` aur holdings file sirf aapka hisaab rakhte hain. Bot koi order nahi lagata aur aapke broker account se nahi judta.
 
 > Data NSE ka hai, 1–3 minute late. Sirf personal use aur seekhne ke liye. Ye investment advice nahi hai. NSE ki shart hai ki ye data commercial kaam ya real-time trading ke liye nahi hai.
 
@@ -110,7 +117,7 @@ Market band hone ke baad (4:05 PM) app ek baar aakhri data leta hai. Uske baad a
 start.bat              app chalu karo (double-click)
 stop.bat               app band karo (double-click)
 requirements.txt       Python package (sirf httpx)
-requirements-dev.txt   tests ke liye: upar wala package aur pytest
+requirements-dev.txt   tests ke liye: upar wala package, pytest, aur openpyxl (test ki Excel files banane ke liye)
 tests/                 tests (python -m pytest)
 .github/workflows/     GitHub par har push ke baad Windows aur Linux par tests
 sharesathi/
@@ -127,6 +134,7 @@ sharesathi/
   telegram_setup.py    pehli baar token aur pairing
   telegram_api.py      Telegram Bot API client
   bot.py               aapke commands ka jawab deta hai
+  portfolio.py         holdings file padhna, aur aapke shares ka P&L
   notifier.py          apne aap aane wale messages aur alerts
   messages.py          messages ka text
 ```
