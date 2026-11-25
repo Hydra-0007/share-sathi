@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from sharesathi.market_hours import IST
 
@@ -199,7 +199,7 @@ class FakeTelegram:
                 self.end_headers()
                 self.wfile.write(data)
 
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: Any) -> None:
                 pass  # keep test output quiet
 
         self._server = _QuietServer(("127.0.0.1", 0), Handler)
@@ -232,7 +232,7 @@ class FakeTelegram:
                 self._changed.wait(left)
         return True
 
-    def __enter__(self) -> FakeTelegram:
+    def __enter__(self) -> Self:
         self._thread.start()
         return self
 

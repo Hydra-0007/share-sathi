@@ -358,10 +358,8 @@ def outage_alert(stale: dict[str, datetime | None], now: datetime, warning: str 
     """`stale` maps "index" and/or "shares" to when that data last changed, if known."""
     today = [moment for moment in stale.values() if moment and moment.date() == now.date()]
     since = f"{clock(min(today))} se" if len(today) == len(stale) else "aaj subah se"
-    lines = [
-        f"⚠️ NSE se {' aur '.join(stale)} ka naya data nahi aa raha ({since}). "
-        "App khud dobara koshish kar raha hai."
-    ]
+    first = f"⚠️ NSE se {' aur '.join(stale)} ka naya data nahi aa raha ({since})."
+    lines = [f"{first} App khud dobara koshish kar raha hai."]
     if "shares" in stale:
         lines.append("Tab tak price alerts aur watchlist alerts nahi aayenge.")
     if warning:  # today may be a holiday that holidays.json does not know
