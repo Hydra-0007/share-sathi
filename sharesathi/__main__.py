@@ -25,6 +25,10 @@ from .telegram_setup import ensure_config
 
 log = logging.getLogger("sharesathi")
 
+# Exit code when another copy is running. start.bat keeps its window open for it,
+# so the message can be read.
+ALREADY_RUNNING = 3
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -46,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     lock = InstanceLock(settings.lock_path)
     if not lock.acquire():
         print("Share Sathi pehle se chal raha hai. Doosri kaali window dekho, ya Telegram par /market bhejo.")
-        return 0
+        return ALREADY_RUNNING
     # A stop file left over from last time must not stop us right away.
     settings.stop_request_path.unlink(missing_ok=True)
     # Written right after taking the lock, so stop.bat can trust the process id in

@@ -86,6 +86,20 @@ def test_hung_app_is_stopped_by_force(tmp_path, background, monkeypatch, capsys)
     assert not stopper.app_is_running(lock_path)
 
 
+def test_second_copy_says_it_is_already_running(tmp_path):
+    data = tmp_path / "data"
+    write_paired_config(data)
+    lock = stopper.InstanceLock(data / "sharesathi.lock")
+    assert lock.acquire()  # as if the app were running in another window
+    try:
+        result = run_sharesathi(env=app_env(data))
+    finally:
+        lock.release()
+
+    assert result.returncode == 3, result.stdout + result.stderr  # start.bat pauses on 3
+    assert "pehle se chal raha hai" in result.stdout
+
+
 def test_app_is_running_follows_the_lock(tmp_path):
     lock_path = tmp_path / "sharesathi.lock"
     assert not stopper.app_is_running(lock_path)  # no file yet

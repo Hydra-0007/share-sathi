@@ -35,7 +35,14 @@ if errorlevel 1 (
 rem ---- 4. Start the app ----
 echo.
 ".venv\Scripts\python.exe" -m sharesathi
+if %errorlevel% equ 3 goto already_running
 if errorlevel 1 goto app_failed
+exit /b 0
+
+:already_running
+rem The app printed why. Keep the window open so the message can be read.
+echo.
+pause
 exit /b 0
 
 :not_extracted
