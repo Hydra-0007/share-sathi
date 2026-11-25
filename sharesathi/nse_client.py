@@ -11,6 +11,7 @@ import asyncio
 import itertools
 import json
 import logging
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -28,8 +29,12 @@ class NseError(Exception):
     """NSE did not return usable data."""
 
 
+class NseBlocked(NseError):
+    """NSE's firewall refused us (HTTP 403), usually after too many requests in a short time."""
+
+
 class McpClient:
-    def __init__(self, http: httpx.AsyncClient, url: str) -> None:
+    def __init__(self, http: httpx.AsyncClient, url: str, *, min_interval: float = 0.0) -> None:
         self._http = http
         self._url = url
         self._ids = itertools.count(1)
@@ -37,9 +42,20 @@ class McpClient:
         self._ready = False
         self._session_id: str | None = None
         self._protocol: str | None = None
+        # The least time between two requests, for long downloads: NSE's
+        # firewall blocks a computer that asks too fast.
+        self._min_interval = min_interval
+        self._pace_lock = asyncio.Lock()
+        self._last_request = 0.0
 
-    async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
-        """Run one NSE tool and return its JSON result."""
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None, *, check_error: bool = True
+    ) -> Any:
+        """Run one NSE tool and return its JSON result.
+
+        With `check_error=False`, an "error" inside the result is returned to
+        the caller instead of raised, for tools where it can mean "no data".
+        """
         await self._ensure_initialized()
         result = await self._request("tools/call", {"name": name, "arguments": arguments or {}})
         text = "".join(
@@ -56,7 +72,7 @@ class McpClient:
             except json.JSONDecodeError:
                 raise NseError(f"{name} did not return JSON: {text[:200]!r}") from None
         # Some tools report failures inside the result instead of setting isError.
-        if isinstance(data, dict) and data.get("error"):
+        if check_error and isinstance(data, dict) and data.get("error"):
             raise NseError(f"{name} failed: {str(data['error'])[:200]}")
         return data
 
@@ -103,11 +119,14 @@ class McpClient:
         for delay in (0.0, *RETRY_DELAYS):
             if delay:
                 await asyncio.sleep(delay)
+            await self._pace()
             try:
                 response = await self._http.post(self._url, json=payload, headers=headers)
             except httpx.TransportError as exc:  # no internet, timeout, DNS failure
                 problem = f"network error ({exc.__class__.__name__})"
                 continue
+            if response.status_code == 403:
+                raise NseBlocked("NSE's firewall refused the request (HTTP 403)")
             if response.status_code == 429 or response.status_code >= 500:
                 problem = f"HTTP {response.status_code}"
                 continue
@@ -122,6 +141,15 @@ class McpClient:
                 self._session_id = session_id
             return response
         raise NseError(f"NSE server not reachable: {problem}")
+
+    async def _pace(self) -> None:
+        if self._min_interval <= 0:
+            return
+        async with self._pace_lock:
+            wait = self._last_request + self._min_interval - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_request = time.monotonic()
 
     def _reset(self) -> None:
         self._ready = False

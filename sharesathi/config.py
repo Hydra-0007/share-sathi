@@ -20,6 +20,9 @@ class Settings:
     holidays_file: Path
     nse_live_url: str
     stock_list_url: str
+    nse_history_url: str  # NSE's end-of-day history, for the buy list
+    index_members_url: str  # NSE's NIFTY 100 list
+    symbol_changes_url: str  # NSE's list of symbol changes
     telegram_api_url: str
     indices_interval: int  # seconds between index updates in market hours
     stocks_interval: int  # seconds between full stock scans in market hours
@@ -58,6 +61,12 @@ def load_settings() -> Settings:
         or "https://mcp.nseindia.in/cmmkt/mcp",
         stock_list_url=os.environ.get("SHARESATHI_STOCK_LIST_URL")
         or "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+        nse_history_url=os.environ.get("SHARESATHI_NSE_HISTORY_URL")
+        or "https://mcp.nseindia.in/bhavcopy/cm/mcp",
+        index_members_url=os.environ.get("SHARESATHI_INDEX_MEMBERS_URL")
+        or "https://nsearchives.nseindia.com/content/indices/ind_nifty100list.csv",
+        symbol_changes_url=os.environ.get("SHARESATHI_SYMBOL_CHANGES_URL")
+        or "https://nsearchives.nseindia.com/content/equities/symbolchange.csv",
         telegram_api_url=os.environ.get("SHARESATHI_TELEGRAM_API_URL") or "https://api.telegram.org",
         # The minimums stop a typo from flooding NSE with requests.
         indices_interval=_env_int("SHARESATHI_INDICES_INTERVAL", 60, minimum=30),
