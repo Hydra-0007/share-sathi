@@ -58,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     write_pid_file(settings.pid_path)
     try:
         return _run_app(settings)
+    except Exception:
+        # Without this, the reason for a crash would be only in the console window.
+        log.exception("Share Sathi stopped because of an unexpected error")
+        return 1
     finally:
         remove_pid_file(settings.pid_path)
         lock.release()

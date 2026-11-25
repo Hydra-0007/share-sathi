@@ -1,15 +1,16 @@
-"""Starting the real app and stopping it the way stop.bat does."""
+"""The real app in its own process: stopping it the way stop.bat does, a second copy, a crash."""
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 
 from sharesathi import stopper
 
-from .helpers import app_env, run_sharesathi, write_paired_config
+from .helpers import REPO, app_env, run_sharesathi, write_paired_config
 
 # Takes the lock and writes the pid file like the app, then hangs and never
 # looks at stop.request.
@@ -98,6 +99,34 @@ def test_second_copy_says_it_is_already_running(tmp_path):
 
     assert result.returncode == 3, result.stdout + result.stderr  # start.bat pauses on 3
     assert "pehle se chal raha hai" in result.stdout
+
+
+def test_crash_is_written_to_the_log_file(tmp_path):
+    data = tmp_path / "data"
+    write_paired_config(data)
+    crashing_app = (
+        "import sys, sharesathi.__main__ as app\n"
+        "async def crash(*args):\n"
+        "    raise RuntimeError('test crash')\n"
+        "app.run = crash\n"
+        "sys.exit(app.main([]))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", crashing_app],
+        cwd=REPO,
+        env=app_env(data),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr  # start.bat shows "App ruk gaya"
+    log_text = (data / "sharesathi.log").read_text(encoding="utf-8")
+    assert "Share Sathi stopped because of an unexpected error" in log_text
+    assert "RuntimeError: test crash" in log_text
+    assert not (data / "sharesathi.pid").exists()
 
 
 def test_app_is_running_follows_the_lock(tmp_path):
