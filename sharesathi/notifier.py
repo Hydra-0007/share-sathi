@@ -27,6 +27,7 @@ INDEX_FOR_MOVES = "NIFTY 50"
 INDEX_STEP = 1.0  # alert at every 1% move of NIFTY 50
 OUTAGE_AFTER = timedelta(minutes=15)
 OUTAGE_CHECKS_FROM = time(9, 30)  # data from the previous day is normal just after the open
+DATA_NAMES = ("index", "shares")  # the two kinds of NSE data watched for outages
 CHECK_EVERY = 30  # seconds
 
 Send = Callable[[str], Awaitable[bool]]
@@ -38,7 +39,8 @@ class Notifier:
         self._collector = collector
         self._calendar = calendar
         self._send = send
-        self._outage_reported = False
+        self._outages: set[str] = set()  # names from DATA_NAMES we sent an outage alert for
+        self._first_check: datetime | None = None
 
     async def run(self) -> None:
         while True:
@@ -51,6 +53,8 @@ class Notifier:
             await asyncio.sleep(CHECK_EVERY)
 
     async def check_schedule(self, now: datetime) -> None:
+        if self._first_check is None:
+            self._first_check = now
         today, clock = now.date(), now.time()
         status = self._calendar.status(now)
         watchlist = self._store.watchlist()
@@ -146,21 +150,29 @@ class Notifier:
         return bool(nse_time and nse_time.date() == now.date() and nse_time.time() >= after)
 
     async def _check_outage(self, now: datetime, status: MarketStatus) -> None:
+        """Tell when index or share data stops updating, and when it comes back."""
         if status.phase != "open" or now.time() < OUTAGE_CHECKS_FROM:
             return
-        fetched_at = self._collector.indices.fetched_at
-        nse_time = messages.parse_time((self._collector.indices.data or {}).get("nse_time"))
-        fresh_at = min(fetched_at, nse_time) if fetched_at and nse_time else None
-        stale = fresh_at is None or now - fresh_at > OUTAGE_AFTER
-        if stale and not self._outage_reported:
-            since = f"{messages.clock(fresh_at)} se" if fresh_at and fresh_at.date() == now.date() else "aaj subah se"
-            text = f"⚠️ NSE se naya data nahi aa raha ({since}). App khud dobara koshish kar raha hai."
-            if status.warning:  # today may be a holiday that holidays.json does not know
-                text += f"\nHo sakta hai aaj chhutti ho. {messages.esc(status.warning)}"
-            self._outage_reported = await self._send(text)
-        elif not stale and self._outage_reported:
-            if await self._send("✅ NSE ka data phir se aane laga."):
-                self._outage_reported = False
+        if self._first_check is None or now - self._first_check < OUTAGE_AFTER:
+            return  # just started: the saved data is old until the first updates arrive
+        stale = self._stale_data(now)
+        new = {name: since for name, since in stale.items() if name not in self._outages}
+        if new and await self._send(messages.outage_alert(new, now, status.warning)):
+            self._outages.update(new)
+        back = [name for name in DATA_NAMES if name in self._outages and name not in stale]
+        if back and await self._send(messages.outage_over(back)):
+            self._outages.difference_update(back)
+
+    def _stale_data(self, now: datetime) -> dict[str, datetime | None]:
+        """Data that has not changed for OUTAGE_AFTER, with the time it last did, if known."""
+        feeds = dict(zip(DATA_NAMES, (self._collector.indices, self._collector.market)))
+        stale: dict[str, datetime | None] = {}
+        for name, feed in feeds.items():
+            nse_time = messages.parse_time((feed.data or {}).get("nse_time"))
+            fresh_at = min(feed.fetched_at, nse_time) if feed.fetched_at and nse_time else None
+            if fresh_at is None or now - fresh_at > OUTAGE_AFTER:
+                stale[name] = fresh_at
+        return stale
 
     async def _send_once(self, day: Any, key: str, text: str) -> None:
         if await self._send(text):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import html
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .collector import Collector
@@ -50,6 +50,9 @@ SECTORS = (
 )
 
 TOP_N = 5
+# Share data this much older than the index data gets a note in reports. Normally
+# the gap is a few minutes, since all shares are read every 2 minutes.
+SHARES_LAG = timedelta(minutes=10)
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -236,8 +239,20 @@ def watchlist_lines(symbols: list[str], collector: Collector) -> list[str]:
 
 
 def data_time_line(collector: Collector) -> str | None:
+    """The time of the index data, plus a note when the share data is behind it."""
     moment = parse_time((collector.indices.data or {}).get("nse_time"))
-    return f"<i>NSE data: {when(moment)}</i>" if moment else None
+    if not moment:
+        return None
+    line = f"<i>NSE data: {when(moment)}</i>"
+    if not collector.market.data:
+        return line + "\n⚠️ Shares ka data abhi tak nahi aaya."
+    shares = parse_time(collector.market.data.get("nse_time")) or collector.market.fetched_at
+    if shares and moment - shares > SHARES_LAG:
+        return (
+            line + f"\n⚠️ Shares ka data purana hai ({when(shares)} ka). "
+            "Breadth, gainers, losers aur watchlist ke price tab ke hain."
+        )
+    return line
 
 
 def overview_lines(collector: Collector) -> list[str]:
@@ -337,6 +352,25 @@ def index_move_line(name: str, row: dict[str, Any]) -> str:
         f"{'📈' if up else '📉'} <b>{esc(name)}</b> aaj {pct(row['pct'])} "
         f"{'upar' if up else 'neeche'} hai: {num(row['last'])}"
     )
+
+
+def outage_alert(stale: dict[str, datetime | None], now: datetime, warning: str | None) -> str:
+    """`stale` maps "index" and/or "shares" to when that data last changed, if known."""
+    today = [moment for moment in stale.values() if moment and moment.date() == now.date()]
+    since = f"{clock(min(today))} se" if len(today) == len(stale) else "aaj subah se"
+    lines = [
+        f"⚠️ NSE se {' aur '.join(stale)} ka naya data nahi aa raha ({since}). "
+        "App khud dobara koshish kar raha hai."
+    ]
+    if "shares" in stale:
+        lines.append("Tab tak price alerts aur watchlist alerts nahi aayenge.")
+    if warning:  # today may be a holiday that holidays.json does not know
+        lines.append(f"Ho sakta hai aaj chhutti ho. {esc(warning)}")
+    return "\n".join(lines)
+
+
+def outage_over(names: list[str]) -> str:
+    return f"✅ NSE ka {' aur '.join(names)} data phir se aane laga."
 
 
 def startup_message(now: datetime, status: MarketStatus) -> str:

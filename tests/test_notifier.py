@@ -87,6 +87,57 @@ def test_holiday_morning_note(notifier, sent):
     assert "Aaj NSE band hai" in sent[0]
 
 
+def _set(feed, *, changed_at, fetched_at=None):
+    """Give a collector feed data that NSE last changed at `changed_at`."""
+    feed.data = index_data(changed_at) if feed.label == "Index data" else {"nse_time": changed_at.isoformat()}
+    feed.fetched_at = fetched_at or changed_at
+
+
+def test_outage_alert_when_only_share_data_stops(notifier, collector, sent):
+    asyncio.run(notifier.check_schedule(ist(2026, 11, 25, 10, 0)))  # the app was started
+    now = ist(2026, 11, 25, 10, 40)
+    _set(collector.indices, changed_at=now)
+    _set(collector.market, changed_at=ist(2026, 11, 25, 10, 20))
+
+    asyncio.run(notifier.check_schedule(now))
+    asyncio.run(notifier.check_schedule(ist(2026, 11, 25, 10, 41)))  # not sent twice
+
+    assert len(sent) == 1
+    assert "NSE se shares ka naya data nahi aa raha (10:20 AM se)" in sent[0]
+    assert "price alerts aur watchlist alerts nahi aayenge" in sent[0]
+
+    later = ist(2026, 11, 25, 10, 45)
+    _set(collector.indices, changed_at=later)
+    _set(collector.market, changed_at=later)
+    asyncio.run(notifier.check_schedule(later))
+
+    assert sent[1:] == ["✅ NSE ka shares data phir se aane laga."]
+
+
+def test_one_alert_when_all_nse_data_stops(notifier, collector, sent):
+    asyncio.run(notifier.check_schedule(ist(2026, 11, 25, 10, 0)))
+    stopped = ist(2026, 11, 25, 10, 5)
+    _set(collector.indices, changed_at=stopped)
+    _set(collector.market, changed_at=stopped)
+
+    asyncio.run(notifier.check_schedule(ist(2026, 11, 25, 10, 30)))
+
+    assert len(sent) == 1
+    assert "NSE se index aur shares ka naya data nahi aa raha (10:05 AM se)" in sent[0]
+
+
+def test_no_outage_alert_right_after_a_restart(notifier, collector, sent):
+    """Until the first updates arrive, the saved data is from the last session."""
+    saved = ist(2026, 11, 23, 15, 30)
+    _set(collector.indices, changed_at=saved)
+    _set(collector.market, changed_at=saved)
+
+    asyncio.run(notifier.check_schedule(ist(2026, 11, 25, 11, 0)))
+    asyncio.run(notifier.check_schedule(ist(2026, 11, 25, 11, 10)))
+
+    assert sent == []
+
+
 def test_missing_holiday_list_is_mentioned(notifier, collector, sent):
     """26 Jan 2027 is Republic Day, but holidays.json only knows 2026."""
     last_close = ist(2027, 1, 25, 15, 30)
@@ -98,5 +149,5 @@ def test_missing_holiday_list_is_mentioned(notifier, collector, sent):
     morning, outage = sent
     assert "Good morning!" in morning
     assert "2027 ki NSE holiday list nahi hai" in morning
-    assert "NSE se naya data nahi aa raha" in outage
+    assert "ka naya data nahi aa raha" in outage
     assert "Ho sakta hai aaj chhutti ho" in outage
