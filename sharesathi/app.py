@@ -1,4 +1,5 @@
-"""Runs everything together: NSE data updates, the Telegram bot and automatic messages."""
+"""Runs everything together: NSE data updates, the Telegram bot, automatic messages,
+and the weekly buy list with paper trading."""
 
 from __future__ import annotations
 
@@ -15,12 +16,14 @@ from .config import Settings
 from .market_hours import MarketCalendar
 from .notifier import Notifier
 from .nse_client import McpClient
+from .research import Research
 from .stopper import watch_for_stop
 from .store import Store
 from .telegram_api import TelegramApi
 from .telegram_setup import TelegramConfig
 
 USER_AGENT = f"ShareSathi/{__version__} (personal market alerts)"
+HISTORY_CALL_GAP = 0.5  # seconds between calls to NSE's history server
 
 
 async def run(settings: Settings, calendar: MarketCalendar, config: TelegramConfig) -> None:
@@ -32,8 +35,13 @@ async def run(settings: Settings, calendar: MarketCalendar, config: TelegramConf
     ) as http:
         collector = Collector(settings, calendar, McpClient(http, settings.nse_live_url), http, store)
         collector.load_saved()
+        # The first download of 5 years makes about 2,000 calls. NSE's firewall
+        # blocks a computer that asks too fast, so they go at most 2 a second.
+        history = McpClient(http, settings.nse_history_url, min_interval=HISTORY_CALL_GAP)
+        research = Research(settings, calendar, history, http, store)
         api = TelegramApi(http, config.token, settings.telegram_api_url)
-        bot = Bot(api, config, settings.telegram_file, store, collector, calendar)
+        bot = Bot(api, config, settings.telegram_file, store, collector, calendar, research)
+        research.send = bot.send
         notifier = Notifier(store, collector, calendar, bot.send)
         collector.indices_listeners.append(notifier.on_indices_update)
         collector.market_listeners.append(notifier.on_market_update)
@@ -41,6 +49,7 @@ async def run(settings: Settings, calendar: MarketCalendar, config: TelegramConf
             collector.run(),
             bot.run(),
             notifier.run(),
+            research.run(),
             watch_for_stop(settings.stop_request_path),
         )
 
