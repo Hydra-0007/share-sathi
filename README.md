@@ -110,6 +110,9 @@ Market band hone ke baad (4:05 PM) app ek baar aakhri data leta hai. Uske baad a
 start.bat              app chalu karo (double-click)
 stop.bat               app band karo (double-click)
 requirements.txt       Python package (sirf httpx)
+requirements-dev.txt   tests ke liye: upar wala package aur pytest
+tests/                 tests (python -m pytest)
+.github/workflows/     GitHub par har push ke baad Windows aur Linux par tests
 sharesathi/
   __main__.py          shuruaat: python -m sharesathi
   stopper.py           stop.bat ka kaam: saaf band karna
@@ -129,6 +132,8 @@ sharesathi/
 ```
 
 Developer ke liye: `python -m sharesathi` app chalata hai, aur `python -m sharesathi --stop` use band karta hai (stop.bat yahi chalata hai).
+
+Tests chalane ke liye: `python -m pip install -r requirements-dev.txt`, phir `python -m pytest`. Tests NSE ya Telegram se baat nahi karte. Telegram ki jagah ek nakli local server use hota hai. GitHub Actions har push par yahi tests Windows aur Linux par chalata hai. Windows par wo start.bat aur stop.bat ko bhi chala ke dekhta hai.
 
 ## Aage ke steps
 2. Har share ka chart aur zyada detail
