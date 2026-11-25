@@ -15,6 +15,7 @@ from .config import Settings
 from .market_hours import MarketCalendar
 from .notifier import Notifier
 from .nse_client import McpClient
+from .stopper import watch_for_stop
 from .store import Store
 from .telegram_api import TelegramApi
 from .telegram_setup import TelegramConfig
@@ -36,7 +37,12 @@ async def run(settings: Settings, calendar: MarketCalendar, config: TelegramConf
         notifier = Notifier(store, collector, calendar, bot.send)
         collector.indices_listeners.append(notifier.on_indices_update)
         collector.market_listeners.append(notifier.on_market_update)
-        await _run_together(collector.run(), bot.run(), notifier.run())
+        await _run_together(
+            collector.run(),
+            bot.run(),
+            notifier.run(),
+            watch_for_stop(settings.stop_request_path),
+        )
 
 
 async def _run_together(*jobs: Coroutine[Any, Any, None]) -> None:
