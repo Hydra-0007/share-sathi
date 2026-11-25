@@ -34,9 +34,6 @@ if errorlevel 1 (
 
 rem ---- 4. Start the app ----
 echo.
-echo Share Sathi shuru ho raha hai. Browser apne aap khul jayega.
-echo Ye window khuli rehni chahiye. Minimize kar sakte ho. Band karoge to app band ho jayega.
-echo.
 ".venv\Scripts\python.exe" -m sharesathi
 if errorlevel 1 goto app_failed
 exit /b 0

@@ -6,7 +6,6 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from typing import Any
 
 # India has no daylight saving time, so a fixed UTC+5:30 offset is exact.
 # It also avoids the extra tzdata package that zoneinfo needs on Windows.
@@ -26,21 +25,13 @@ def now_ist() -> datetime:
 @dataclass(frozen=True)
 class MarketStatus:
     phase: str  # "pre_open", "open" or "closed"
-    reason: str
+    # Why: "open", "pre_open", "before_open", "after_close", "weekend" or "holiday"
+    kind: str
     trading_day: bool  # whether today is a trading day
     next_event: str  # "open" or "close"
     next_event_at: datetime
+    holiday: str | None = None  # name of today's holiday
     warning: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "phase": self.phase,
-            "reason": self.reason,
-            "trading_day": self.trading_day,
-            "next_event": self.next_event,
-            "next_event_at": self.next_event_at.isoformat(),
-            "warning": self.warning,
-        }
 
 
 class MarketCalendar:
@@ -83,23 +74,24 @@ class MarketCalendar:
         today, clock = now.date(), now.time()
         trading_day = self.is_trading_day(today)
 
+        holiday = self._holidays.get(today)
         if trading_day and MARKET_OPEN <= clock < MARKET_CLOSE:
-            phase, reason = "open", "Normal trading session"
+            phase = kind = "open"
             next_event, next_at = "close", _at(today, MARKET_CLOSE)
         elif trading_day and clock < MARKET_OPEN:
             if clock >= PRE_OPEN_START:
-                phase, reason = "pre_open", "Pre-open session"
+                phase = kind = "pre_open"
             else:
-                phase, reason = "closed", "Opens today"
+                phase, kind = "closed", "before_open"
             next_event, next_at = "open", _at(today, MARKET_OPEN)
         else:
             phase = "closed"
             if trading_day:
-                reason = "Closed for the day"
-            elif today in self._holidays:
-                reason = f"Holiday: {self._holidays[today]}"
+                kind = "after_close"
+            elif holiday:
+                kind = "holiday"
             else:
-                reason = "Weekend"
+                kind = "weekend"
             next_event, next_at = "open", _at(self.next_trading_day(today), MARKET_OPEN)
 
         warning = None
@@ -110,7 +102,7 @@ class MarketCalendar:
                 f"holidays.json me {years} ki NSE holiday list nahi hai, isliye har "
                 "weekday ko trading day maana ja raha hai. NSE ki list aate hi file me jod do."
             )
-        return MarketStatus(phase, reason, trading_day, next_event, next_at, warning)
+        return MarketStatus(phase, kind, trading_day, next_event, next_at, holiday, warning)
 
     def in_collect_window(self, now: datetime) -> bool:
         """True while NSE publishes new prices: 9:00 to 16:05 on trading days."""

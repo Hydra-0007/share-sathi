@@ -1,4 +1,8 @@
-"""Saves data in a SQLite file, so the dashboard has data right after a restart."""
+"""Saves data in a SQLite file (data/sharesathi.db).
+
+It keeps the latest market data, so messages have data right after a restart,
+plus the watchlist, the price alerts and which automatic messages were sent.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +30,26 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS watchlist (
+    symbol   TEXT PRIMARY KEY,
+    added_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS price_alerts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol     TEXT NOT NULL,
+    direction  TEXT NOT NULL CHECK (direction IN ('above', 'below')),
+    price      REAL NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS marks (
+    day   TEXT NOT NULL,
+    key   TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (day, key)
+);
 """
+
+MARKS_KEPT_FOR = timedelta(days=30)
 
 
 class Store:
@@ -37,15 +60,19 @@ class Store:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(SCHEMA)
+            cutoff = (date.today() - MARKS_KEPT_FOR).isoformat()
+            db.execute("DELETE FROM marks WHERE day < ?", (cutoff,))
 
-    def save_snapshot(self, name: str, payload: dict[str, Any], fetched_at: datetime) -> None:
+    # ---- latest market data ----
+
+    def save_snapshot(self, name: str, payload: Any, fetched_at: datetime) -> None:
         with self._connect() as db:
             db.execute(
                 "INSERT OR REPLACE INTO snapshots (name, fetched_at, payload) VALUES (?, ?, ?)",
                 (name, fetched_at.isoformat(), json.dumps(payload, separators=(",", ":"))),
             )
 
-    def load_snapshot(self, name: str) -> tuple[dict[str, Any], datetime] | None:
+    def load_snapshot(self, name: str) -> tuple[Any, datetime] | None:
         with self._connect() as db:
             row = db.execute(
                 "SELECT payload, fetched_at FROM snapshots WHERE name = ?", (name,)
@@ -53,6 +80,8 @@ class Store:
         if row is None:
             return None
         return json.loads(row[0]), datetime.fromisoformat(row[1])
+
+    # ---- NSE company list ----
 
     def replace_stocks(self, stocks: list[dict[str, str]], updated_at: datetime) -> None:
         with self._connect() as db:
@@ -72,9 +101,74 @@ class Store:
             return dict(db.execute("SELECT symbol, name FROM stocks"))
 
     def stocks_updated_at(self) -> datetime | None:
+        value = self.get_meta("stocks_updated_at")
+        return datetime.fromisoformat(value) if value else None
+
+    # ---- settings ----
+
+    def get_meta(self, key: str) -> str | None:
         with self._connect() as db:
-            row = db.execute("SELECT value FROM meta WHERE key = 'stocks_updated_at'").fetchone()
-        return datetime.fromisoformat(row[0]) if row else None
+            row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+    # ---- watchlist ----
+
+    def watchlist(self) -> list[str]:
+        with self._connect() as db:
+            return [row[0] for row in db.execute("SELECT symbol FROM watchlist ORDER BY added_at, symbol")]
+
+    def add_to_watchlist(self, symbol: str, when: datetime) -> bool:
+        with self._connect() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO watchlist (symbol, added_at) VALUES (?, ?)",
+                (symbol, when.isoformat()),
+            )
+            return cursor.rowcount > 0
+
+    def remove_from_watchlist(self, symbol: str) -> bool:
+        with self._connect() as db:
+            return db.execute("DELETE FROM watchlist WHERE symbol = ?", (symbol,)).rowcount > 0
+
+    # ---- price alerts ----
+
+    def price_alerts(self) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, symbol, direction, price FROM price_alerts ORDER BY id"
+            ).fetchall()
+        return [{"id": r[0], "symbol": r[1], "direction": r[2], "price": r[3]} for r in rows]
+
+    def add_price_alert(self, symbol: str, direction: str, price: float, when: datetime) -> int:
+        with self._connect() as db:
+            cursor = db.execute(
+                "INSERT INTO price_alerts (symbol, direction, price, created_at) VALUES (?, ?, ?, ?)",
+                (symbol, direction, price, when.isoformat()),
+            )
+            return int(cursor.lastrowid)
+
+    def delete_price_alert(self, alert_id: int) -> bool:
+        with self._connect() as db:
+            return db.execute("DELETE FROM price_alerts WHERE id = ?", (alert_id,)).rowcount > 0
+
+    # ---- marks: what was already sent on a given day ----
+
+    def get_mark(self, day: date, key: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM marks WHERE day = ? AND key = ?", (day.isoformat(), key)
+            ).fetchone()
+        return row[0] if row else None
+
+    def set_mark(self, day: date, key: str, value: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO marks (day, key, value) VALUES (?, ?, ?)",
+                (day.isoformat(), key, value),
+            )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

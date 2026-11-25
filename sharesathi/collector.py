@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 STOCK_LIST_MAX_AGE = timedelta(hours=20)
 STOCK_LIST_RETRY_AFTER = timedelta(hours=1)
 
+Listener = Callable[[], Awaitable[None]]
+
 
 @dataclass
 class Feed:
@@ -44,13 +46,6 @@ class Feed:
             log.warning("%s: %s", self.label, message)
         self.error, self.error_at = message, when
 
-    def status(self) -> dict[str, Any]:
-        return {
-            "fetched_at": self.fetched_at.isoformat() if self.fetched_at else None,
-            "error": self.error,
-            "error_at": self.error_at.isoformat() if self.error_at else None,
-        }
-
 
 class Collector:
     def __init__(
@@ -69,19 +64,31 @@ class Collector:
         self.indices = Feed("Index data")
         self.market = Feed("Stock data")
         self.stock_list = Feed("NSE company list")
-        self._names: dict[str, str] = {}
+        self.quotes: dict[str, dict[str, Any]] = {}  # latest quote of every NSE stock
+        self.names: dict[str, str] = {}  # symbol -> company name
+        self.indices_listeners: list[Listener] = []
+        self.market_listeners: list[Listener] = []
         self._stock_list_tried_at: datetime | None = None
 
     def load_saved(self) -> None:
-        """Show the last saved data until fresh data arrives."""
+        """Use the last saved data until fresh data arrives."""
         for name, feed in (("indices", self.indices), ("market", self.market)):
             saved = self._store.load_snapshot(name)
             if saved:
                 feed.data, feed.fetched_at = saved
-        self._names = self._store.load_stock_names()
-        if self._names:
-            self.stock_list.data = {"count": len(self._names)}
+        saved_quotes = self._store.load_snapshot("quotes")
+        if saved_quotes:
+            self.quotes = {quote["symbol"]: quote for quote in saved_quotes[0]}
+        self.names = self._store.load_stock_names()
+        if self.names:
+            self.stock_list.data = {"count": len(self.names)}
             self.stock_list.fetched_at = self._store.stocks_updated_at()
+
+    def index(self, name: str) -> dict[str, Any] | None:
+        for row in (self.indices.data or {}).get("indices", []):
+            if row["name"] == name:
+                return row
+        return None
 
     async def run(self) -> None:
         await self._update_stock_list_if_old()
@@ -119,6 +126,7 @@ class Collector:
         when = now_ist()
         self.indices.succeeded(data, when)
         await asyncio.to_thread(self._store.save_snapshot, "indices", data, when)
+        await _notify(self.indices_listeners)
 
     async def _update_market(self) -> None:
         await self._update_stock_list_if_old()
@@ -127,10 +135,13 @@ class Collector:
         except NseError as exc:
             self.market.failed(str(exc), now_ist())
             return
-        summary = summarize_market(quotes, self._names)
+        summary = summarize_market(quotes, self.names)
         when = now_ist()
+        self.quotes = {quote["symbol"]: quote for quote in quotes}
         self.market.succeeded(summary, when)
         await asyncio.to_thread(self._store.save_snapshot, "market", summary, when)
+        await asyncio.to_thread(self._store.save_snapshot, "quotes", quotes, when)
+        await _notify(self.market_listeners)
 
     async def _update_stock_list_if_old(self) -> None:
         now = now_ist()
@@ -147,6 +158,14 @@ class Collector:
             self.stock_list.failed(str(exc), now)
             return
         await asyncio.to_thread(self._store.replace_stocks, stocks, now)
-        self._names = {stock["symbol"]: stock["name"] for stock in stocks}
+        self.names = {stock["symbol"]: stock["name"] for stock in stocks}
         self.stock_list.succeeded({"count": len(stocks)}, now)
         log.info("NSE company list updated: %d companies", len(stocks))
+
+
+async def _notify(listeners: list[Listener]) -> None:
+    for listener in listeners:
+        try:
+            await listener()
+        except Exception:
+            log.exception("Error while handling new market data")

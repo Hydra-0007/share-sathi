@@ -3,65 +3,92 @@
 from __future__ import annotations
 
 import argparse
-import json
+import asyncio
 import logging
-import socket
 import sys
-import threading
-import time
-import urllib.request
-import webbrowser
-from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-
-import uvicorn
+from typing import IO
 
 from . import __version__
+from .app import run
 from .config import load_settings
-from .web import APP_ID, create_app
+from .market_hours import MarketCalendar
+from .telegram_api import TelegramTokenError
+from .telegram_setup import ensure_config
 
 log = logging.getLogger("sharesathi")
 
 
 def main(argv: list[str] | None = None) -> int:
-    settings = load_settings()
-    parser = argparse.ArgumentParser(prog="python -m sharesathi", description="Share Sathi")
-    parser.add_argument("--port", type=int, default=settings.port, help="web port (default %(default)s)")
-    parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
-    args = parser.parse_args(argv)
-    url = f"http://127.0.0.1:{args.port}"
+    argparse.ArgumentParser(
+        prog="python -m sharesathi", description="Share Sathi: NSE market updates on Telegram"
+    ).parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        # Never crash on a character the console cannot show, such as an emoji in a name.
+        stream.reconfigure(errors="replace")  # type: ignore[union-attr]
 
-    if _port_in_use(args.port):
-        if _is_share_sathi(url):
-            print(f"Share Sathi pehle se chal raha hai: {url}")
-            if not args.no_browser:
-                webbrowser.open(url)
-            return 0
-        print(
-            f"Port {args.port} par koi aur program chal raha hai. Use band karo, ya "
-            "SHARESATHI_PORT environment variable se doosra port chuno."
-        )
-        return 1
+    settings = load_settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    lock = _InstanceLock(settings.lock_path)
+    if not lock.acquire():
+        print("Share Sathi pehle se chal raha hai. Doosri kaali window dekho, ya Telegram par /market bhejo.")
+        return 0
 
     _setup_logging(settings.log_path)
-    _disable_console_quick_edit()
-    log.info("Share Sathi %s starting at %s", __version__, url)
-    if not args.no_browser:
-        threading.Thread(target=_open_browser_when_ready, args=(args.port, url), daemon=True).start()
-    app = create_app(replace(settings, port=args.port))
     try:
-        # 127.0.0.1 means only this computer can open the dashboard.
-        uvicorn.run(app, host="127.0.0.1", port=args.port, log_config=None, access_log=False)
-    except KeyboardInterrupt:  # Ctrl+C after a clean shutdown
+        calendar = MarketCalendar.from_file(settings.holidays_file)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"{settings.holidays_file.name} padhne me dikkat: {exc}")
+        return 1
+    config = ensure_config(settings.telegram_file, settings.telegram_api_url)
+    _disable_console_quick_edit()
+    log.info("Share Sathi %s starting", __version__)
+    print("Share Sathi chal raha hai. Ye window khuli rehne do. Minimize kar sakte ho.\n")
+    try:
+        asyncio.run(run(settings, calendar, config))
+    except KeyboardInterrupt:
         pass
+    except TelegramTokenError:
+        log.error("Telegram rejected the bot token")
+        print(
+            "\nTelegram ne bot token mana kar diya. Shayad BotFather me token badal gaya hai.\n"
+            f"{settings.telegram_file} file delete karo aur start.bat dobara chalao."
+        )
+        return 1
     return 0
 
 
+class _InstanceLock:
+    """Lets only one copy of the app run. Windows releases the lock when the app closes."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._file: IO[bytes] | None = None
+
+    def acquire(self) -> bool:
+        handle = open(self._path, "a+b")  # noqa: SIM115 - stays open while the app runs
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        self._file = handle
+        return True
+
+
 def _setup_logging(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
     console = logging.StreamHandler()
+    console.setLevel(logging.WARNING)  # the window shows only problems; the file has everything
     log_file = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
     for handler in (console, log_file):
         handler.setFormatter(formatter)
@@ -87,29 +114,6 @@ def _disable_console_quick_edit() -> None:
     if kernel32.GetConsoleMode(std_input, ctypes.byref(mode)):
         enable_quick_edit, enable_extended_flags = 0x0040, 0x0080
         kernel32.SetConsoleMode(std_input, (mode.value | enable_extended_flags) & ~enable_quick_edit)
-
-
-def _port_in_use(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(0.5)
-        return sock.connect_ex(("127.0.0.1", port)) == 0
-
-
-def _is_share_sathi(url: str) -> bool:
-    try:
-        with urllib.request.urlopen(f"{url}/api/health", timeout=2) as response:
-            return json.load(response).get("app") == APP_ID
-    except (OSError, ValueError):
-        return False
-
-
-def _open_browser_when_ready(port: int, url: str) -> None:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if _port_in_use(port):
-            webbrowser.open(url)
-            return
-        time.sleep(0.3)
 
 
 if __name__ == "__main__":

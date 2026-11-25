@@ -1,17 +1,36 @@
 # Share Sathi
 
-NSE share market ka personal dashboard. Ye aapke Windows computer par chalta hai aur browser me dikhata hai ki abhi market me kya chal raha hai.
+NSE share market ka personal Telegram bot. Ye aapke Windows computer par chalta hai aur market ki khabar aapke **Telegram** par bhejta hai. Koi browser page nahi hai.
 
-**Step 1 (ye version): Market Now page**
-- Market khula hai ya band, aur khulne ya band hone me kitna time bacha hai
-- NIFTY 50, NIFTY BANK, INDIA VIX aur baaki main index
-- Market breadth: aaj kitne share upar gaye, kitne neeche
-- Top gainers, top losers aur most active shares
-- Sector heatmap: aaj kaunsa sector chal raha hai
+**Apne aap aane wale messages** (Indian time, sirf trading days par)
 
-Data NSE ke free servers se aata hai, aur 1–3 minute late hota hai. Market time me index har minute aur saare shares har 2 minute me update hote hain. Page har 30 second me apne aap naya data dikhata hai.
+| Time | Message |
+|---|---|
+| 8:45 AM | Subah ki report: market khulega ya chhutti hai, pichla close, aur aapki watchlist |
+| 9:20 AM | Market khulne ke baad ka haal |
+| 3:45 PM | Market band hone ki report: index, breadth, top gainers/losers, sectors, watchlist |
+| Market time me | Aapka price alert lage, watchlist ka share set kiye % se zyada hile, ya NIFTY 50 har 1% hile |
 
-> Sirf personal use aur seekhne ke liye. Ye investment advice nahi hai. NSE ki shart hai ki ye data commercial kaam ya real-time trading ke liye nahi hai.
+Chhutti ke din subah ek chhota message aata hai ki aaj market band hai. NSE se data na aaye to bhi message aata hai, aur data wapas aane par bhi.
+
+**Commands** (Telegram me bot ko bhejo)
+
+| Command | Kaam |
+|---|---|
+| `/market` | Abhi market ka poora haal |
+| `/price TCS` | Share ka price. Sirf `TCS` likhna bhi chalega. Naam se bhi: `hdfc bank` |
+| `/watchlist` | Aapki list ke shares |
+| `/add TCS INFY` | Watchlist me share jodo |
+| `/remove TCS` | Watchlist se share hatao |
+| `/alert TCS above 4000` | Price alert banao (`above` ya `below`) |
+| `/alerts` | Saare price alerts dekho |
+| `/delalert 3` | Alert number 3 hatao |
+| `/move 2` | Watchlist ka share kitne % hile to alert aaye (`/move off` se band) |
+| `/help` | Saare commands |
+
+Bot sirf aapke Telegram account se baat karta hai. Koi aur aapke bot ko message bhejega to koi jawab nahi jayega.
+
+> Data NSE ka hai, 1–3 minute late. Sirf personal use aur seekhne ke liye. Ye investment advice nahi hai. NSE ki shart hai ki ye data commercial kaam ya real-time trading ke liye nahi hai.
 
 ## Windows 11 par chalana
 
@@ -23,16 +42,31 @@ Data NSE ke free servers se aata hai, aur 1–3 minute late hota hai. Market tim
 ### 2. Code download karo
 1. GitHub par is repo ka page kholo, green **Code** button dabao, phir **Download ZIP**.
 2. ZIP par right-click karke **Extract All** karo.
-3. Nikle hue folder ko `C:\share-sathi` jaisi jagah rakho. OneDrive wale Desktop ya Documents folder me mat rakho, kyunki OneDrive sync karte waqt app ki database file atak sakti hai.
+3. Nikle hue folder ko `C:\share-sathi` jaisi jagah rakho. OneDrive wale Desktop ya Documents me mat rakho, kyunki OneDrive sync karte waqt app ki database file atak sakti hai.
 
-### 3. Chalao
+### 3. Telegram bot banao (sirf ek baar)
+`start.bat` pehli baar chalega to ye steps window me bhi dikhenge:
+1. Telegram me **@BotFather** search karke kholo.
+2. Use `/newbot` bhejo.
+3. Bot ka naam likho, jaise `Share Sathi`.
+4. Bot ka username likho. Ye `bot` par khatam hona chahiye, jaise `hydra_sharesathi_bot`.
+5. BotFather ek token dega, kuch aisa: `123456789:AAHk3...xyz`
+6. Token copy karo, `start.bat` wali kaali window me paste karo (right-click ya Ctrl+V), phir Enter dabao.
+7. Window ek link dikhayegi, jaise `https://t.me/aapka_bot?start=123456`. Use kholo aur Telegram me **START** dabao.
+8. Telegram par "Jud gaya" message aa jayega. Bas, setup poora.
+
+Token aur aapka chat `data\telegram.json` me save hota hai. Agli baar ye steps nahi aayenge.
+
+> Token password jaisa hota hai. Use kisi ko na bhejo, aur GitHub par upload na karo. `data` folder `.gitignore` me hai, isliye wo apne aap upload nahi hoga. Galti se token kisi ko chala jaye to BotFather me `/revoke` bhejo, `data\telegram.json` delete karo, aur start.bat dobara chalao.
+
+### 4. Chalao
 Folder me **start.bat** par double-click karo.
 - Pehli baar 1–2 minute lagenge, kyunki zaroori packages install hote hain.
-- Phir browser me http://127.0.0.1:8765 apne aap khul jayega.
-- Kaali window khuli rehni chahiye. Use minimize kar sakte ho. Band karoge to app band ho jayega.
+- Kaali window khuli rehni chahiye. Use minimize kar sakte ho. Band karoge to messages aane band ho jayenge.
 - Laptop sleep me gaya to app bhi ruk jayega. Market time (9:00 AM–4:00 PM) me laptop on rakho.
+- Band karna ho to window band kar do, ya Ctrl+C dabao.
 
-Agli baar se bas start.bat dobara chalao. App pichla data turant dikhata hai, phir NSE se naya data laata hai.
+Window normally chup rehti hai. Usme sirf dikkat ke messages aate hain. App ke saare messages `data\sharesathi.log` file me jaate hain.
 
 ## Dikkat aaye to
 
@@ -40,46 +74,49 @@ Agli baar se bas start.bat dobara chalao. App pichla data turant dikhata hai, ph
 |---|---|
 | "Windows protected your PC" | **More info** dabao, phir **Run anyway**. Ya ZIP par right-click → Properties → **Unblock** tick karo, phir ZIP dobara extract karo. |
 | "Python 3.11 ya usse naya version nahi mila" | Upar ka step 1 karo. **Add python.exe to PATH** tick karna zaroori hai. |
-| "Port 8765 par koi aur program chal raha hai" | start.bat ko Notepad me kholo aur `setlocal` wali line ke neeche `set SHARESATHI_PORT=8766` likho. Phir app http://127.0.0.1:8766 par khulega. |
-| Page par "NSE server not reachable" | Internet check karo. App khud har minute dobara koshish karta hai. |
+| "Telegram ne bot token mana kar diya" | `data\telegram.json` delete karo aur start.bat dobara chalao. Phir naya token daalo. |
+| Telegram par message nahi aa rahe | Kaali window khuli hai? Laptop sleep me nahi hai? Telegram par `/market` bhej ke dekho. |
+| "Share Sathi pehle se chal raha hai" | App ek hi baar chalta hai. Doosri kaali window dekho. |
 | Kuch aur | `data\sharesathi.log` file bhejo. Usme app ke saare messages hote hain. |
 
 ## Har saal: NSE holiday list
-`sharesathi\holidays.json` me NSE ki trading holidays hain (abhi 2026 ki). NSE har saal December ke aaspaas agle saal ki list deta hai. Nayi list aane par usi format me file me jod do. List na ho to app har weekday ko trading day maanta hai aur page par warning dikhata hai.
+`sharesathi\holidays.json` me NSE ki trading holidays hain (abhi 2026 ki). NSE har saal December ke aaspaas agle saal ki list deta hai. Nayi list aane par usi format me file me jod do. List na ho to app har weekday ko trading day maanta hai, aur messages me warning aati hai.
 
 ## Data kahan se aata hai
 
 | Kya | Kahan se |
 |---|---|
-| Index: NIFTY 50, VIX, sectors | NSE ka MCP server (`https://mcp.nseindia.in/cmmkt/mcp`), tool `cm_get_live_indices` |
-| Saare shares ke price | Wahi server, tool `cm_get_equity_stocks`. Ek call me 500 share tak aate hain, isliye A–Z aur 0–9 se shuru hone wale symbols alag-alag maange jaate hain. |
+| Index: NIFTY 50, VIX, sectors | NSE ka MCP server (`https://mcp.nseindia.in/cmmkt/mcp`), tool `cm_get_live_indices`, market time me har minute |
+| Saare shares ke price | Wahi server, tool `cm_get_equity_stocks`, market time me har 2 minute. Ek call me 500 share tak aate hain, isliye A–Z aur 0–9 se shuru hone wale symbols alag-alag maange jaate hain. |
 | Company ke naam, aur ETF ko alag karna | NSE ki company list (`EQUITY_L.csv`), din me ek baar |
 | Market ka time aur chhutti | `sharesathi\holidays.json` |
+
+Market band ho to app har 30 minute me check karta hai. Poore trading day me lagbhag 54 MB internet lagta hai.
 
 ## Code ka structure
 
 ```
 start.bat              Windows par double-click karke chalao
-requirements.txt       Python packages
+requirements.txt       Python package (sirf httpx)
 sharesathi/
   __main__.py          shuruaat: python -m sharesathi
+  app.py               teen kaam saath me chalata hai: data, bot, messages
   config.py            settings
   holidays.json        NSE ki chhuttiyan
   market_hours.py      market khula hai ya band
   nse_client.py        NSE ke MCP server se baat karta hai
   nse_data.py          data laata hai aur saaf karta hai
   collector.py         background me data update karta hai
-  store.py             data ko SQLite file me save karta hai (data\sharesathi.db)
-  views.py             page ke liye data taiyaar karta hai
-  web.py               web server (FastAPI)
-  static/              page: index.html, app.js, style.css
+  store.py             data, watchlist aur alerts SQLite file me (data\sharesathi.db)
+  telegram_setup.py    pehli baar token aur pairing
+  telegram_api.py      Telegram Bot API client
+  bot.py               aapke commands ka jawab deta hai
+  notifier.py          apne aap aane wale messages aur alerts
+  messages.py          messages ka text
 ```
 
-Developer ke liye: `python -m sharesathi --no-browser` browser nahi kholta, aur `--port 8766` doosra port use karta hai.
-
 ## Aage ke steps
-2. Watchlist aur har share ka page, chart ke saath
-3. Telegram par alerts aur roz ke messages
-4. News feed, achhi ya buri khabar ke mark ke saath
-5. Buy/Hold/Sell signals, 5 saal ke purane data par test karke
-6. Computer start hote hi app apne aap chale
+2. Har share ka chart aur zyada detail
+3. News alerts: achhi ya buri khabar ke mark ke saath
+4. Buy/Hold/Sell signals, 5 saal ke purane data par test karke
+5. Computer start hote hi app apne aap chale
