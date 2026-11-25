@@ -41,6 +41,14 @@ class Settings:
     def lock_path(self) -> Path:
         return self.data_dir / "sharesathi.lock"
 
+    @property
+    def pid_path(self) -> Path:
+        return self.data_dir / "sharesathi.pid"
+
+    @property
+    def stop_request_path(self) -> Path:
+        return self.data_dir / "stop.request"
+
 
 def load_settings() -> Settings:
     return Settings(

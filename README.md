@@ -62,11 +62,21 @@ Token aur aapka chat `data\telegram.json` me save hota hai. Agli baar ye steps n
 ### 4. Chalao
 Folder me **start.bat** par double-click karo.
 - Pehli baar 1–2 minute lagenge, kyunki zaroori packages install hote hain.
-- Kaali window khuli rehni chahiye. Use minimize kar sakte ho. Band karoge to messages aane band ho jayenge.
+- Kaali window khuli rehni chahiye. Use minimize kar sakte ho.
 - Laptop sleep me gaya to app bhi ruk jayega. Market time (9:00 AM–4:00 PM) me laptop on rakho.
-- Band karna ho to window band kar do, ya Ctrl+C dabao.
 
 Window normally chup rehti hai. Usme sirf dikkat ke messages aate hain. App ke saare messages `data\sharesathi.log` file me jaate hain.
+
+### 5. Band karna: stop.bat
+Jab bhi app band karna ho, folder me **stop.bat** par double-click karo.
+
+- Ye app se kehta hai ki saaf tareeke se band ho jao. 2–3 second me app band ho jata hai, aur start.bat wali kaali window bhi apne aap band ho jati hai.
+- "Share Sathi band ho gaya" message aane ke baad Telegram par koi message nahi aayega. Dobara chalu karne ke liye start.bat chalao.
+- App pehle se band ho to stop.bat bata dega ki kuch band karne ki zaroorat nahi hai.
+- App atak gaya ho ya jawab na de, to stop.bat 20 second intezaar karke use zabardasti rok deta hai.
+- stop.bat sirf Share Sathi ko band karta hai. Wo PID ke saath ye bhi check karta hai ki wo wahi python hai jo app chala raha tha, isliye koi doosra program galti se band nahi hota.
+
+Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono me data ka nuksaan nahi hota.
 
 ## Dikkat aaye to
 
@@ -76,7 +86,8 @@ Window normally chup rehti hai. Usme sirf dikkat ke messages aate hain. App ke s
 | "Python 3.11 ya usse naya version nahi mila" | Upar ka step 1 karo. **Add python.exe to PATH** tick karna zaroori hai. |
 | "Telegram ne bot token mana kar diya" | `data\telegram.json` delete karo aur start.bat dobara chalao. Phir naya token daalo. |
 | Telegram par message nahi aa rahe | Kaali window khuli hai? Laptop sleep me nahi hai? Telegram par `/market` bhej ke dekho. |
-| "Share Sathi pehle se chal raha hai" | App ek hi baar chalta hai. Doosri kaali window dekho. |
+| "Share Sathi pehle se chal raha hai" | App ek hi baar chalta hai. Doosri kaali window dekho, ya **stop.bat** chala ke phir start.bat chalao. |
+| App band karna hai | **stop.bat** par double-click karo. |
 | Kuch aur | `data\sharesathi.log` file bhejo. Usme app ke saare messages hote hain. |
 
 ## Har saal: NSE holiday list
@@ -96,10 +107,12 @@ Market band ho to app har 30 minute me check karta hai. Poore trading day me lag
 ## Code ka structure
 
 ```
-start.bat              Windows par double-click karke chalao
+start.bat              app chalu karo (double-click)
+stop.bat               app band karo (double-click)
 requirements.txt       Python package (sirf httpx)
 sharesathi/
   __main__.py          shuruaat: python -m sharesathi
+  stopper.py           stop.bat ka kaam: saaf band karna
   app.py               teen kaam saath me chalata hai: data, bot, messages
   config.py            settings
   holidays.json        NSE ki chhuttiyan
@@ -114,6 +127,8 @@ sharesathi/
   notifier.py          apne aap aane wale messages aur alerts
   messages.py          messages ka text
 ```
+
+Developer ke liye: `python -m sharesathi` app chalata hai, aur `python -m sharesathi --stop` use band karta hai (stop.bat yahi chalata hai).
 
 ## Aage ke steps
 2. Har share ka chart aur zyada detail

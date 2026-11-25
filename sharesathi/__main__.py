@@ -14,6 +14,7 @@ from . import __version__
 from .app import run
 from .config import load_settings
 from .market_hours import MarketCalendar
+from .stopper import StopRequested, remove_pid_file, request_stop, write_pid_file
 from .telegram_api import TelegramTokenError
 from .telegram_setup import ensure_config
 
@@ -21,14 +22,21 @@ log = logging.getLogger("sharesathi")
 
 
 def main(argv: list[str] | None = None) -> int:
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="python -m sharesathi", description="Share Sathi: NSE market updates on Telegram"
-    ).parse_args(argv)
+    )
+    parser.add_argument(
+        "--stop", action="store_true", help="stop the running app (stop.bat uses this)"
+    )
+    args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         # Never crash on a character the console cannot show, such as an emoji in a name.
         stream.reconfigure(errors="replace")  # type: ignore[union-attr]
 
     settings = load_settings()
+    if args.stop:
+        return request_stop(settings.pid_path, settings.stop_request_path)
+
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     lock = _InstanceLock(settings.lock_path)
     if not lock.acquire():
@@ -44,11 +52,17 @@ def main(argv: list[str] | None = None) -> int:
     config = ensure_config(settings.telegram_file, settings.telegram_api_url)
     _disable_console_quick_edit()
     log.info("Share Sathi %s starting", __version__)
-    print("Share Sathi chal raha hai. Ye window khuli rehne do. Minimize kar sakte ho.\n")
+    print(
+        "Share Sathi chal raha hai. Ye window khuli rehne do. Minimize kar sakte ho.\n"
+        "Band karne ke liye stop.bat chalao, ya is window me Ctrl+C dabao.\n"
+    )
+    # A stop file left over from last time must not stop us right away.
+    settings.stop_request_path.unlink(missing_ok=True)
+    write_pid_file(settings.pid_path)
     try:
         asyncio.run(run(settings, calendar, config))
-    except KeyboardInterrupt:
-        pass
+    except (KeyboardInterrupt, StopRequested):
+        print("\nShare Sathi band ho gaya.")
     except TelegramTokenError:
         log.error("Telegram rejected the bot token")
         print(
@@ -56,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
             f"{settings.telegram_file} file delete karo aur start.bat dobara chalao."
         )
         return 1
+    finally:
+        remove_pid_file(settings.pid_path)
     return 0
 
 
