@@ -91,7 +91,7 @@ Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono
 | Kuch aur | `data\sharesathi.log` file bhejo. Usme app ke saare messages hote hain. |
 
 ## Har saal: NSE holiday list
-`sharesathi\holidays.json` me NSE ki trading holidays hain (abhi 2026 ki). NSE har saal December ke aaspaas agle saal ki list deta hai. Nayi list aane par usi format me file me jod do. List na ho to app har weekday ko trading day maanta hai, aur messages me warning aati hai.
+`sharesathi\holidays.json` me NSE ki trading holidays hain (abhi 2026 ki). NSE har saal December ke aaspaas agle saal ki list deta hai. Nayi list aane par usi format me file me jod do. List na ho to app har weekday ko trading day maanta hai, aur Telegram messages (subah ki report, /market, app chalu hone ka message) me warning aati hai.
 
 ## Data kahan se aata hai
 

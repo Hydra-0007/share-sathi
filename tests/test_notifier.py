@@ -7,7 +7,7 @@ import pytest
 
 from sharesathi.notifier import Notifier
 
-from .helpers import ist, quote
+from .helpers import index_data, ist, quote
 
 
 class Sent(list):
@@ -85,3 +85,18 @@ def test_holiday_morning_note(notifier, sent):
     asyncio.run(notifier.check_schedule(ist(2026, 11, 24, 8, 50)))
     assert len(sent) == 1
     assert "Aaj NSE band hai" in sent[0]
+
+
+def test_missing_holiday_list_is_mentioned(notifier, collector, sent):
+    """26 Jan 2027 is Republic Day, but holidays.json only knows 2026."""
+    last_close = ist(2027, 1, 25, 15, 30)
+    collector.indices.data = index_data(last_close)
+    collector.indices.fetched_at = ist(2027, 1, 26, 9, 31)  # NSE answers, with old data
+    asyncio.run(notifier.check_schedule(ist(2027, 1, 26, 8, 45)))
+    asyncio.run(notifier.check_schedule(ist(2027, 1, 26, 9, 31)))
+
+    morning, outage = sent
+    assert "Good morning!" in morning
+    assert "2027 ki NSE holiday list nahi hai" in morning
+    assert "NSE se naya data nahi aa raha" in outage
+    assert "Ho sakta hai aaj chhutti ho" in outage

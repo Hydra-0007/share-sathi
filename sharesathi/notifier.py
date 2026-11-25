@@ -155,6 +155,8 @@ class Notifier:
         if stale and not self._outage_reported:
             since = f"{messages.clock(fresh_at)} se" if fresh_at and fresh_at.date() == now.date() else "aaj subah se"
             text = f"⚠️ NSE se naya data nahi aa raha ({since}). App khud dobara koshish kar raha hai."
+            if status.warning:  # today may be a holiday that holidays.json does not know
+                text += f"\nHo sakta hai aaj chhutti ho. {messages.esc(status.warning)}"
             self._outage_reported = await self._send(text)
         elif not stale and self._outage_reported:
             if await self._send("✅ NSE ka data phir se aane laga."):

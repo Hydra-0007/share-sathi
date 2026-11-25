@@ -27,6 +27,15 @@ def test_clock_and_wait():
     assert messages.wait(59) == "0 min"
 
 
+def test_holiday_list_warning_only_when_the_year_is_missing(calendar):
+    known = ist(2026, 11, 25, 10, 0)
+    assert "holiday list nahi hai" not in messages.startup_message(known, calendar.status(known))
+
+    unknown = ist(2027, 1, 4, 10, 0)
+    text = messages.startup_message(unknown, calendar.status(unknown))
+    assert "⚠️ holidays.json me 2027 ki NSE holiday list nahi hai" in text
+
+
 def test_status_line_for_a_holiday(calendar):
     now = ist(2026, 11, 24, 8, 50)
     line = messages.status_line(calendar.status(now), now)

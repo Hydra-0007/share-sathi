@@ -154,6 +154,14 @@ def status_line(status: MarketStatus, now: datetime) -> str:
     return f"🔴 <b>Aaj ka market band ho gaya</b> · agli baar {opens} ko khulega"
 
 
+def status_block(status: MarketStatus, now: datetime) -> str:
+    """The status line, plus a warning when holidays.json lacks this year's holidays."""
+    line = status_line(status, now)
+    if status.warning:
+        line += f"\n⚠️ {esc(status.warning)}"
+    return line
+
+
 def index_lines(collector: Collector) -> list[str]:
     lines = []
     for name, label in KEY_INDICES:
@@ -257,7 +265,7 @@ NO_DATA = "NSE ka data abhi tak nahi aaya. Thodi der me dobara poochho."
 def market_report(
     heading: str, now: datetime, status: MarketStatus, collector: Collector, watchlist: list[str]
 ) -> str:
-    top = f"<b>{heading}</b>\n{status_line(status, now)}"
+    top = f"<b>{heading}</b>\n{status_block(status, now)}"
     if not collector.indices.data:
         return _join(top, NO_DATA)
     return _join(
@@ -271,7 +279,7 @@ def market_report(
 
 
 def morning_brief(now: datetime, status: MarketStatus, collector: Collector, watchlist: list[str]) -> str:
-    top = f"☀️ <b>Good morning!</b>\n{status_line(status, now)}"
+    top = f"☀️ <b>Good morning!</b>\n{status_block(status, now)}"
     if not collector.indices.data:
         return _join(top, NO_DATA)
     last = parse_time(collector.indices.data.get("nse_time"))
@@ -280,12 +288,12 @@ def morning_brief(now: datetime, status: MarketStatus, collector: Collector, wat
 
 
 def holiday_note(now: datetime, status: MarketStatus) -> str:
-    return _join("🏖️ <b>Aaj NSE band hai</b>", status_line(status, now))
+    return _join("🏖️ <b>Aaj NSE band hai</b>", status_block(status, now))
 
 
 def opening_update(now: datetime, status: MarketStatus, collector: Collector, watchlist: list[str]) -> str:
     return _join(
-        f"🔔 <b>Market khul gaya</b>\n{status_line(status, now)}",
+        f"🔔 <b>Market khul gaya</b>\n{status_block(status, now)}",
         overview_lines(collector),
         watchlist_lines(watchlist, collector),
         data_time_line(collector),
@@ -332,7 +340,7 @@ def index_move_line(name: str, row: dict[str, Any]) -> str:
 
 
 def startup_message(now: datetime, status: MarketStatus) -> str:
-    return _join("✅ <b>Share Sathi chalu ho gaya.</b>", status_line(status, now), "Commands dekhne ke liye /help bhejo.")
+    return _join("✅ <b>Share Sathi chalu ho gaya.</b>", status_block(status, now), "Commands dekhne ke liye /help bhejo.")
 
 
 def help_text(move_threshold: float) -> str:
