@@ -102,7 +102,7 @@ Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono
 | Company ke naam, aur ETF ko alag karna | NSE ki company list (`EQUITY_L.csv`), din me ek baar |
 | Market ka time aur chhutti | `sharesathi\holidays.json` |
 
-Market band ho to app har 30 minute me check karta hai. Poore trading day me lagbhag 54 MB internet lagta hai.
+Market band hone ke baad (4:05 PM) app ek baar aakhri data leta hai. Uske baad agle trading day 9:00 AM tak NSE se data nahi maangta, kyunki tab tak data badalta nahi. Poore trading day me lagbhag 54 MB internet lagta hai.
 
 ## Code ka structure
 

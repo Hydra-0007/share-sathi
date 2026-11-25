@@ -46,6 +46,12 @@ def test_warning_only_when_a_year_is_missing(calendar):
     assert "2027" in warning
 
 
+def test_last_collect_end(calendar):
+    assert calendar.last_collect_end(ist(2026, 11, 25, 16, 5)) == ist(2026, 11, 25, 16, 5)
+    assert calendar.last_collect_end(ist(2026, 11, 25, 8, 0)) == ist(2026, 11, 23, 16, 5)  # 24th: holiday
+    assert calendar.last_collect_end(ist(2026, 11, 30, 10, 0)) == ist(2026, 11, 27, 16, 5)  # Monday
+
+
 def test_collect_window(calendar):
     assert not calendar.in_collect_window(ist(2026, 11, 25, 8, 59))
     assert calendar.in_collect_window(ist(2026, 11, 25, 9, 0))

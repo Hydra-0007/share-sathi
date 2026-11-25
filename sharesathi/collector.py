@@ -93,17 +93,32 @@ class Collector:
     async def run(self) -> None:
         await self._update_stock_list_if_old()
         await asyncio.gather(
-            self._repeat(self._update_indices, self._settings.indices_interval),
-            self._repeat(self._update_market, self._settings.stocks_interval),
+            self._repeat(self._update_indices, self._settings.indices_interval, self.indices),
+            self._repeat(self._update_market, self._settings.stocks_interval, self.market),
         )
 
-    async def _repeat(self, job: Callable[[], Awaitable[None]], interval: int) -> None:
+    async def _repeat(self, job: Callable[[], Awaitable[None]], interval: int, feed: Feed) -> None:
         while True:
-            try:
-                await job()
-            except Exception:  # a bug, not an NSE problem: log it and keep going
-                log.exception("Unexpected error in %s", job.__name__)
+            if self._needs_update(feed):
+                try:
+                    await job()
+                except Exception:  # a bug, not an NSE problem: log it and keep going
+                    log.exception("Unexpected error in %s", job.__name__)
             await asyncio.sleep(self._pause(interval))
+
+    def _needs_update(self, feed: Feed) -> bool:
+        """Whether NSE can have newer data than `feed` has now."""
+        now = now_ist()
+        if self._calendar.in_collect_window(now):
+            return True
+        # Closed: NSE's data stays the same until the next session, so one update
+        # after the close is enough. A failed update is tried again on each wake-up.
+        try:
+            last_close = self._calendar.last_collect_end(now)
+        except ValueError:
+            log.exception("Could not work out the last market session")
+            return True
+        return feed.fetched_at is None or feed.fetched_at < last_close
 
     def _pause(self, interval: int) -> float:
         now = now_ist()
