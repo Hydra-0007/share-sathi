@@ -11,12 +11,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import messages
+from . import messages, portfolio
 from .collector import Collector
 from .market_hours import MarketCalendar, now_ist
-from .messages import esc, num
+from .messages import esc, num, quantity, rupees
 from .store import Store
-from .telegram_api import TelegramApi, TelegramError, TelegramTokenError
+from .telegram_api import FileTooLarge, TelegramApi, TelegramError, TelegramTokenError
 from .telegram_setup import TelegramConfig
 from .telegram_setup import save as save_config
 
@@ -25,6 +25,9 @@ log = logging.getLogger(__name__)
 COMMANDS = [
     ("market", "Abhi market ka haal"),
     ("price", "Share ka price, jaise /price TCS"),
+    ("portfolio", "Aapke shares aur P&L"),
+    ("buy", "Record me share jodo, jaise /buy TCS 10 3500"),
+    ("sell", "Record se share hatao, jaise /sell TCS 5"),
     ("watchlist", "Aapki watchlist ke shares"),
     ("add", "Watchlist me jodo, jaise /add TCS INFY"),
     ("remove", "Watchlist se hatao, jaise /remove TCS"),
@@ -87,6 +90,10 @@ class Bot:
             "alerts": self._alerts,
             "delalert": self._delete_alert,
             "move": self._move,
+            "portfolio": self._portfolio,
+            "holdings": self._portfolio,
+            "buy": self._buy,
+            "sell": self._sell,
         }
 
     async def send(self, text: str) -> bool:
@@ -178,13 +185,15 @@ class Bot:
             return
         chat_id = (message.get("chat") or {}).get("id")
         text = str(message.get("text") or "").strip()
-        if not isinstance(chat_id, int) or not text:
+        document = message.get("document")
+        if not isinstance(chat_id, int) or not (text or isinstance(document, dict)):
             return
         if time.time() - float(message.get("date") or 0) > STALE_AFTER_SECONDS:
             log.info("Skipped an old Telegram message")
             return
         if self._config.chat_id is None:
-            await self._try_pairing(chat_id, text, message.get("from") or {})
+            if text:
+                await self._try_pairing(chat_id, text, message.get("from") or {})
             return
         if chat_id != self._config.chat_id:
             # The bot only talks to you. Anyone else who finds it gets no reply.
@@ -192,7 +201,48 @@ class Bot:
                 self._ignored_chats.add(chat_id)
                 log.info("Ignored a message from another Telegram account (chat %s)", chat_id)
             return
+        if isinstance(document, dict):
+            await self._api.send_message(chat_id, await self._import_holdings(document))
+            return
         await self._api.send_message(chat_id, self.reply(text))
+
+    async def _import_holdings(self, document: dict[str, Any]) -> str:
+        """Read your shares from a holdings file you sent, such as Groww's statement."""
+        size = document.get("file_size")
+        file_id = document.get("file_id")
+        if (isinstance(size, int) and size > portfolio.MAX_FILE_BYTES) or not isinstance(file_id, str):
+            return "Ye file bahut badi hai. Holdings statement ki Excel (.xlsx) ya CSV file bhejo."
+        isin_symbols = self._store.isin_symbols()
+        if not isin_symbols or not self._collector.quotes:
+            return "NSE ki company list ya prices abhi tak nahi aaye. Thodi der baad file dobara bhejo."
+        try:
+            data = await self._api.download_file(file_id, portfolio.MAX_FILE_BYTES)
+        except FileTooLarge:
+            return "Ye file bahut badi hai. Holdings statement ki Excel (.xlsx) ya CSV file bhejo."
+        except TelegramTokenError:
+            raise
+        except TelegramError as exc:
+            log.warning("Could not download a file from Telegram: %s", exc)
+            return "Telegram se file nahi le paya. Thodi der baad dobara bhejo."
+        names = self._collector.names
+        try:
+            rows = await asyncio.to_thread(portfolio.read_rows, data)
+            result = portfolio.find_holdings(
+                rows,
+                isin_symbols=isin_symbols,
+                symbols=set(self._collector.quotes) | set(names),
+                names=names,
+            )
+        except portfolio.UnreadableFile as exc:
+            return esc(str(exc))
+        except portfolio.NoHoldingsTable as exc:
+            return messages.no_holdings_table(exc.preview)
+        if not result.holdings:
+            unknown = f" In naamon ka NSE share nahi mila: {esc(', '.join(result.unknown[:10]))}" if result.unknown else ""
+            return "Is file me koi share nahi mila, isliye purana record nahi badla." + unknown
+        self._store.replace_holdings(result.holdings, now_ist())
+        log.info("Imported %d holdings from a file", len(result.holdings))
+        return messages.import_summary(result, self._positions())
 
     async def _try_pairing(self, chat_id: int, text: str, sender: dict[str, Any]) -> None:
         if self._wrong_codes.get(chat_id, 0) >= MAX_PAIRING_TRIES:
@@ -242,8 +292,69 @@ class Bot:
     def _market(self, args: list[str]) -> str:
         now = now_ist()
         return messages.market_report(
-            "Market abhi", now, self._calendar.status(now), self._collector, self._store.watchlist()
+            "Market abhi",
+            now,
+            self._calendar.status(now),
+            self._collector,
+            self._store.watchlist(),
+            self._store.holdings(),
         )
+
+    # ---------- your shares (a record only; nothing here places an order) ----------
+
+    def _positions(self) -> list[portfolio.Position]:
+        return messages.positions(self._store.holdings(), self._collector)
+
+    def _portfolio(self, args: list[str]) -> str:
+        return messages.portfolio_text(self._positions(), now_ist())
+
+    def _buy(self, args: list[str]) -> str:
+        usage = "Aise likho: <code>/buy TCS 10 3500</code> (10 share, ₹3,500 ke bhaav par)"
+        if len(args) != 3:
+            return usage
+        symbol = args[0].upper().strip(",")
+        if symbol not in self._collector.quotes and symbol not in self._collector.names:
+            return f"{esc(symbol)} naam ka NSE share nahi mila. {usage}"
+        bought, price = _parse_quantity(args[1]), _parse_price(args[2])
+        if bought is None or price is None:
+            return usage
+        holding = self._store.record_buy(symbol, bought, price, now_ist())
+        return (
+            f"📝 Record me joda: {esc(symbol)} {quantity(bought)} share, {rupees(price, 2)} par.\n"
+            f"Ab {esc(symbol)}: {quantity(holding['quantity'])} share, "
+            f"average {rupees(holding['avg_price'], 2)}.\n{messages.NOT_AN_ORDER}"
+        )
+
+    def _sell(self, args: list[str]) -> str:
+        usage = (
+            "Aise likho: <code>/sell TCS 5</code> (5 share), <code>/sell TCS all</code> (saare), "
+            "ya bechne ka bhaav bhi: <code>/sell TCS 5 4100</code>"
+        )
+        if not 2 <= len(args) <= 3:
+            return usage
+        symbol = args[0].upper().strip(",")
+        everything = args[1].lower() in ("all", "sab", "saare")
+        sold = None if everything else _parse_quantity(args[1])
+        price = _parse_price(args[2]) if len(args) == 3 else None
+        if (sold is None and not everything) or (len(args) == 3 and price is None):
+            return usage
+        before = self._store.record_sale(symbol, sold, now_ist())
+        if before is None:
+            return f"{esc(symbol)} aapke record me nahi hai. Apne shares: /portfolio"
+        taken = before["quantity"] if sold is None else min(sold, before["quantity"])
+        left = before["quantity"] - taken
+        if left > 0:
+            lines = [f"📝 Record se hataya: {esc(symbol)} {quantity(taken)} share. Bache: {quantity(left)}."]
+        else:
+            lines = [f"📝 Record se hataya: {esc(symbol)} ke saare {quantity(taken)} share."]
+        if price is not None:
+            gain = (price - before["avg_price"]) * taken
+            lines.append(
+                f"{messages.dot(gain)} Is sale par P&amp;L: {rupees(gain, sign=True)} "
+                f"(average {rupees(before['avg_price'], 2)} tha)"
+            )
+        lines.append(messages.NOT_AN_ORDER)
+        return "\n".join(lines)
 
     def _price(self, args: list[str]) -> str:
         if not args:
@@ -421,6 +532,14 @@ class Bot:
             return "0.5 se 20 ke beech number do, jaise <code>/move 3</code>"
         self._store.set_meta("move_threshold", f"{value:g}")
         return f"✅ Ab watchlist ka share {value:g}% hile to alert aayega."
+
+
+def _parse_quantity(text: str) -> float | None:
+    try:
+        value = float(text.replace(",", ""))
+    except ValueError:
+        return None
+    return value if 0 < value < 1e9 else None  # also rejects nan and infinity
 
 
 def _parse_price(text: str) -> float | None:

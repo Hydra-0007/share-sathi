@@ -19,11 +19,16 @@ class TelegramTokenError(TelegramError):
     """The bot token is wrong or was revoked in BotFather."""
 
 
+class FileTooLarge(TelegramError):
+    """A file sent to the bot is bigger than the caller allows."""
+
+
 class TelegramApi:
     def __init__(self, http: httpx.AsyncClient, token: str, api_url: str) -> None:
         self._http = http
         # The token is part of every URL, so never log URLs or httpx errors as text.
         self._base = f"{api_url.rstrip('/')}/bot{token}"
+        self._file_base = f"{api_url.rstrip('/')}/file/bot{token}"
 
     async def get_me(self) -> dict[str, Any]:
         return await self._call("getMe")
@@ -56,6 +61,25 @@ class TelegramApi:
                 parse_mode="HTML",
                 link_preview_options={"is_disabled": True},
             )
+
+    async def download_file(self, file_id: str, max_bytes: int) -> bytes:
+        """Download a file that was sent to the bot, if it is at most `max_bytes`."""
+        info = await self._call("getFile", file_id=file_id)
+        path = info.get("file_path") if isinstance(info, dict) else None
+        if not isinstance(path, str) or not path:
+            raise TelegramError("Telegram did not say where the file is")
+        try:
+            async with self._http.stream("GET", f"{self._file_base}/{path}", timeout=60.0) as response:
+                if response.status_code != 200:
+                    raise TelegramError(f"file download failed: HTTP {response.status_code}")
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data += chunk
+                    if len(data) > max_bytes:
+                        raise FileTooLarge()
+                return bytes(data)
+        except httpx.TransportError as exc:
+            raise TelegramError(f"network error ({exc.__class__.__name__})") from None
 
     async def _call(
         self, method: str, *, http_timeout: float = 30.0, retries: int = 2, **params: Any

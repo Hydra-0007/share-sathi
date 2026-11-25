@@ -79,7 +79,14 @@ class Notifier:
                 and not self._store.get_mark(today, "closing")
                 and self._has_data_after(now, time(15, 30))
             ):
-                text = messages.market_report("Aaj ka market band hua", now, status, self._collector, watchlist)
+                text = messages.market_report(
+                    "Aaj ka market band hua",
+                    now,
+                    status,
+                    self._collector,
+                    watchlist,
+                    self._store.holdings(),
+                )
                 await self._send_once(today, "closing", text)
 
         await self._check_outage(now, status)
