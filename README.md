@@ -74,7 +74,7 @@ Jab bhi app band karna ho, folder me **stop.bat** par double-click karo.
 - "Share Sathi band ho gaya" message aane ke baad Telegram par koi message nahi aayega. Dobara chalu karne ke liye start.bat chalao.
 - App pehle se band ho to stop.bat bata dega ki kuch band karne ki zaroorat nahi hai.
 - App atak gaya ho ya jawab na de, to stop.bat 20 second intezaar karke use zabardasti rok deta hai.
-- stop.bat sirf Share Sathi ko band karta hai. Wo PID ke saath ye bhi check karta hai ki wo wahi python hai jo app chala raha tha, isliye koi doosra program galti se band nahi hota.
+- stop.bat sirf Share Sathi ko band karta hai. Chalta hua app `data\sharesathi.lock` file par lock rakhta hai, aur stop.bat isi lock se pehchanta hai ki app chal raha hai. Lock na mile to wo kisi program ko haath nahi lagata, isliye koi doosra program galti se band nahi hota.
 
 Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono me data ka nuksaan nahi hota.
 

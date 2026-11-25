@@ -2,9 +2,27 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
+import time
+
+from sharesathi import stopper
 
 from .helpers import app_env, run_sharesathi, write_paired_config
+
+# Takes the lock and writes the pid file like the app, then hangs and never
+# looks at stop.request.
+HUNG_APP = """
+import sys, time
+from pathlib import Path
+from sharesathi.stopper import InstanceLock, write_pid_file
+data = Path(sys.argv[1])
+lock = InstanceLock(data / "sharesathi.lock")
+assert lock.acquire()
+write_pid_file(data / "sharesathi.pid")
+time.sleep(300)
+"""
 
 
 def test_stop_command_ends_the_running_app(tmp_path, telegram, background):
@@ -30,3 +48,52 @@ def test_stop_command_when_the_app_is_not_running(tmp_path):
 
     assert stop.returncode == 0, stop.stdout + stop.stderr
     assert "chal nahi raha" in stop.stdout
+
+
+def test_stop_command_leaves_other_programs_alone(tmp_path, background):
+    """After a crash, the pid file may hold an id that now belongs to another program."""
+    data = tmp_path / "data"
+    data.mkdir()
+    other = background([sys.executable, "-c", "import time; time.sleep(300)"], dict(os.environ))
+    (data / "sharesathi.lock").touch()  # left behind by the crashed app, but not locked
+    (data / "sharesathi.pid").write_text(json.dumps({"pid": other.process.pid}), encoding="utf-8")
+
+    stop = run_sharesathi("--stop", env=app_env(data))
+
+    assert stop.returncode == 0, stop.stdout + stop.stderr
+    assert "chal nahi raha" in stop.stdout
+    assert other.process.poll() is None  # still running
+    assert not (data / "sharesathi.pid").exists()
+
+
+def test_hung_app_is_stopped_by_force(tmp_path, background, monkeypatch, capsys):
+    data = tmp_path / "data"
+    data.mkdir()
+    hung = background([sys.executable, "-c", HUNG_APP, str(data)], dict(os.environ))
+    lock_path, pid_path = data / "sharesathi.lock", data / "sharesathi.pid"
+    deadline = time.monotonic() + 30
+    while not (pid_path.exists() and stopper.app_is_running(lock_path)):
+        assert hung.process.poll() is None, hung.output()
+        assert time.monotonic() < deadline, "the hung app did not start"
+        time.sleep(0.1)
+    monkeypatch.setattr(stopper, "WAIT_FOR_CLEAN_EXIT", 1.0)
+
+    code = stopper.request_stop(lock_path, pid_path, data / "stop.request")
+
+    assert code == 0, capsys.readouterr().out
+    assert "rokna pad raha hai" in capsys.readouterr().out
+    hung.process.wait(timeout=15)
+    assert not stopper.app_is_running(lock_path)
+
+
+def test_app_is_running_follows_the_lock(tmp_path):
+    lock_path = tmp_path / "sharesathi.lock"
+    assert not stopper.app_is_running(lock_path)  # no file yet
+
+    lock = stopper.InstanceLock(lock_path)
+    assert lock.acquire()
+    assert stopper.app_is_running(lock_path)
+    assert not stopper.InstanceLock(lock_path).acquire()  # a second copy cannot start
+
+    lock.release()
+    assert not stopper.app_is_running(lock_path)
