@@ -1,8 +1,9 @@
 """Saves data in a SQLite file (data/sharesathi.db).
 
 It keeps the latest market data, so messages have data right after a restart,
-plus the watchlist, the price alerts, your holdings and which automatic
-messages were sent.
+plus the watchlist, the price alerts, your holdings, which automatic messages
+were sent, and for the buy list: daily price history, the weekly lists and
+paper trading.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from .strategy import Action, Candle
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -53,6 +56,39 @@ CREATE TABLE IF NOT EXISTS holdings (
     quantity   REAL NOT NULL CHECK (quantity > 0),
     avg_price  REAL NOT NULL CHECK (avg_price >= 0),
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS candles (
+    symbol TEXT NOT NULL,
+    day    TEXT NOT NULL,
+    open   REAL NOT NULL,
+    high   REAL NOT NULL,
+    low    REAL NOT NULL,
+    close  REAL NOT NULL,
+    volume REAL NOT NULL,
+    PRIMARY KEY (symbol, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS corporate_actions (
+    symbol  TEXT NOT NULL,
+    ex_day  TEXT NOT NULL,
+    kind    TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    factor  REAL NOT NULL,
+    PRIMARY KEY (symbol, ex_day, kind, purpose)
+);
+CREATE TABLE IF NOT EXISTS weekly_lists (
+    day     TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    made_at TEXT NOT NULL,
+    sent    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS paper_runs (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    start_day    TEXT NOT NULL,
+    capital      REAL NOT NULL CHECK (capital > 0),
+    started_at   TEXT NOT NULL,
+    ended_at     TEXT,
+    notified_day TEXT NOT NULL,
+    report_sent  INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -219,6 +255,115 @@ class Store:
                     (left, when.isoformat(), symbol),
                 )
         return {"symbol": symbol, "quantity": held, "avg_price": avg}
+
+    # ---- daily price history, for the buy list ----
+
+    def save_candles(self, symbol: str, candles: Iterable[Candle]) -> None:
+        with self._connect() as db:
+            db.executemany(
+                "INSERT OR REPLACE INTO candles (symbol, day, open, high, low, close, volume) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(symbol, c.day.isoformat(), c.open, c.high, c.low, c.close, c.volume) for c in candles],
+            )
+
+    def candle_ranges(self) -> dict[str, tuple[date, date]]:
+        """symbol -> (first day, last day) of its saved history."""
+        with self._connect() as db:
+            rows = db.execute("SELECT symbol, MIN(day), MAX(day) FROM candles GROUP BY symbol").fetchall()
+        return {r[0]: (date.fromisoformat(r[1]), date.fromisoformat(r[2])) for r in rows}
+
+    def load_candles(self) -> dict[str, list[Candle]]:
+        candles: dict[str, list[Candle]] = {}
+        with self._connect() as db:
+            for row in db.execute(
+                "SELECT symbol, day, open, high, low, close, volume FROM candles ORDER BY symbol, day"
+            ):
+                candles.setdefault(row[0], []).append(
+                    Candle(date.fromisoformat(row[1]), row[2], row[3], row[4], row[5], row[6])
+                )
+        return candles
+
+    def replace_actions(self, symbol: str, actions: Iterable[Action]) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM corporate_actions WHERE symbol = ?", (symbol,))
+            db.executemany(
+                "INSERT OR REPLACE INTO corporate_actions (symbol, ex_day, kind, purpose, factor) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(symbol, a.ex_day.isoformat(), a.kind, a.purpose, a.factor) for a in actions],
+            )
+
+    def load_actions(self) -> dict[str, list[Action]]:
+        actions: dict[str, list[Action]] = {}
+        with self._connect() as db:
+            for row in db.execute(
+                "SELECT symbol, ex_day, kind, purpose, factor FROM corporate_actions ORDER BY symbol, ex_day"
+            ):
+                actions.setdefault(row[0], []).append(
+                    Action(date.fromisoformat(row[1]), row[2], row[3], row[4])
+                )
+        return actions
+
+    # ---- weekly buy lists: saved before anyone knows how they do, never changed ----
+
+    def save_weekly_list(self, day: date, payload: Any, when: datetime) -> bool:
+        """Save a week's list. False if that week's list was saved already."""
+        with self._connect() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO weekly_lists (day, payload, made_at) VALUES (?, ?, ?)",
+                (day.isoformat(), json.dumps(payload, separators=(",", ":")), when.isoformat()),
+            )
+            return cursor.rowcount > 0
+
+    def latest_weekly_list(self) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT day, payload, sent FROM weekly_lists ORDER BY day DESC LIMIT 1"
+            ).fetchone()
+        if row is None:
+            return None
+        return {"day": date.fromisoformat(row[0]), "payload": json.loads(row[1]), "sent": bool(row[2])}
+
+    def mark_weekly_list_sent(self, day: date) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE weekly_lists SET sent = 1 WHERE day = ?", (day.isoformat(),))
+
+    # ---- paper trading: pretend money following the buy list ----
+
+    def active_paper_run(self) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT id, start_day, capital, notified_day, report_sent FROM paper_runs "
+                "WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "start_day": date.fromisoformat(row[1]),
+            "capital": row[2],
+            "notified_day": date.fromisoformat(row[3]),
+            "report_sent": bool(row[4]),
+        }
+
+    def start_paper_run(self, start_day: date, capital: float, when: datetime) -> int:
+        with self._connect() as db:
+            cursor = db.execute(
+                "INSERT INTO paper_runs (start_day, capital, started_at, notified_day) VALUES (?, ?, ?, ?)",
+                (start_day.isoformat(), capital, when.isoformat(), start_day.isoformat()),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def end_paper_run(self, run_id: int, when: datetime) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE paper_runs SET ended_at = ? WHERE id = ?", (when.isoformat(), run_id))
+
+    def set_paper_notified(self, run_id: int, day: date) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE paper_runs SET notified_day = ? WHERE id = ?", (day.isoformat(), run_id))
+
+    def set_paper_report_sent(self, run_id: int) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE paper_runs SET report_sent = 1 WHERE id = ?", (run_id,))
 
     # ---- marks: what was already sent on a given day ----
 

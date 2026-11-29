@@ -15,6 +15,7 @@ from . import messages, portfolio
 from .collector import Collector
 from .market_hours import MarketCalendar, now_ist
 from .messages import esc, num, quantity, rupees
+from .research import Research
 from .store import Store
 from .telegram_api import FileTooLarge, TelegramApi, TelegramError, TelegramTokenError
 from .telegram_setup import TelegramConfig
@@ -25,6 +26,9 @@ log = logging.getLogger(__name__)
 COMMANDS = [
     ("market", "Abhi market ka haal"),
     ("price", "Share ka price, jaise /price TCS"),
+    ("picks", "Hafte ki buy list"),
+    ("rule", "Buy list ka rule aur purane data par test"),
+    ("paper", "Paper trading: nakli paise se rule aazmao"),
     ("portfolio", "Aapke shares aur P&L"),
     ("buy", "Record me share jodo, jaise /buy TCS 10 3500"),
     ("sell", "Record se share hatao, jaise /sell TCS 5"),
@@ -65,6 +69,7 @@ class Bot:
         store: Store,
         collector: Collector,
         calendar: MarketCalendar,
+        research: Research | None = None,
     ) -> None:
         self._api = api
         self._config = config
@@ -72,6 +77,7 @@ class Bot:
         self._store = store
         self._collector = collector
         self._calendar = calendar
+        self._research = research
         self._username = ""
         # Until your Telegram is connected, the bot waits for this code.
         self._pair_code = None if config.chat_id else f"{secrets.randbelow(10**6):06d}"
@@ -94,6 +100,10 @@ class Bot:
             "holdings": self._portfolio,
             "buy": self._buy,
             "sell": self._sell,
+            "picks": self._picks,
+            "buylist": self._picks,
+            "rule": self._rule,
+            "paper": self._paper,
         }
 
     async def send(self, text: str) -> bool:
@@ -299,6 +309,29 @@ class Bot:
             self._store.watchlist(),
             self._store.holdings(),
         )
+
+    # ---------- the buy list and paper trading (no real orders) ----------
+
+    def _picks(self, args: list[str]) -> str:
+        return self._research.list_text() if self._research else messages.LOADING
+
+    def _rule(self, args: list[str]) -> str:
+        return self._research.rule_text() if self._research else messages.LOADING
+
+    def _paper(self, args: list[str]) -> str:
+        if self._research is None:
+            return messages.LOADING
+        word = args[0].lower() if args else ""
+        if not word:
+            return self._research.paper_text()
+        if word in ("start", "shuru"):
+            amount = _parse_price(args[1]) if len(args) == 2 else None
+            if amount is None:
+                return messages.PAPER_USAGE
+            return self._research.start_paper(amount, now_ist())
+        if word in ("stop", "band"):
+            return self._research.stop_paper(now_ist())
+        return messages.PAPER_USAGE
 
     # ---------- your shares (a record only; nothing here places an order) ----------
 

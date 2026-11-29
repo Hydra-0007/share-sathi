@@ -10,6 +10,7 @@ NSE share market ka personal Telegram bot. Ye aapke Windows computer par chalta 
 | 9:20 AM | Market khulne ke baad ka haal |
 | 3:45 PM | Market band hone ki report: index, breadth, top gainers/losers, sectors, aapka portfolio, watchlist |
 | Market time me | Aapka price alert lage, watchlist ka share set kiye % se zyada hile, ya NIFTY 50 har 1% hile |
+| Hafte ke aakhri trading day ki shaam | Hafte ki buy list. Paper trading chalu ho to uska hisaab bhi |
 
 Chhutti ke din subah ek chhota message aata hai ki aaj market band hai. NSE se data na aaye to bhi message aata hai, aur data wapas aane par bhi.
 
@@ -19,6 +20,11 @@ Chhutti ke din subah ek chhota message aata hai ki aaj market band hai. NSE se d
 |---|---|
 | `/market` | Abhi market ka poora haal |
 | `/price TCS` | Share ka price. Sirf `TCS` likhna bhi chalega. Naam se bhi: `hdfc bank` |
+| `/picks` | Hafte ki buy list |
+| `/rule` | Buy list ka rule, aur purane data par uska test |
+| `/paper start 50000` | Paper trading shuru: ₹50,000 nakli paise se buy list follow karo |
+| `/paper` | Paper trading ka haal |
+| `/paper stop` | Paper trading band |
 | `/portfolio` | Aapke shares, lagaya paisa, abhi ki value, aur P&L |
 | `/buy TCS 10 3500` | Record me share jodo: 10 share, ₹3,500 par |
 | `/sell TCS 5` | Record se 5 share hatao (`/sell TCS all` se saare). Bhaav bhi likho to munafa/nuksaan dikhega: `/sell TCS 5 4100` |
@@ -36,6 +42,27 @@ Bot sirf aapke Telegram account se baat karta hai. Koi aur aapke bot ko message 
 **Apne saare shares ek saath jodo:** Groww app me Profile → Reports → Stock Holding Statement download karo, aur wo file Telegram par bot ko bhej do. Bot usme se har share, quantity aur average price padh leta hai, aur aapka purana record usse badal deta hai. Excel (.xlsx) aur CSV file chalti hai. Doosre broker ki holdings file bhi chalegi, agar usme share ka naam (ya ISIN ya symbol), quantity aur average price ke columns hon. File na padhi jaye to bot batata hai ki file me kya mila.
 
 > `/buy`, `/sell` aur holdings file sirf aapka hisaab rakhte hain. Bot koi order nahi lagata aur aapke broker account se nahi judta.
+
+## Buy list aur paper trading
+
+Har hafte ke aakhri trading day ki shaam (aam taur par Shukravar), NSE ka din ka data aane ke baad, bot NIFTY 100 me se 5 shares ki list bhejta hai. List ek tay rule se banti hai:
+- **Kharid:** share 200 din ke average se upar band ho, pichle 6 mahine me NIFTY 50 se zyada badha ho, aur 6 mahine ke sabse upar ke bhaav se 15% se kam neeche ho. Inme se jo NIFTY 50 se sabse aage hain, wo 5.
+- **Bikri:** kharid ke baad ke sabse upar ke bhaav se 15% neeche band ho, ya 200 din ke average ke neeche band ho.
+- Kharid aur bikri agle trading day ke opening bhaav par, Groww ke kharche (brokerage, STT, stamp duty, DP charge, GST) ke saath.
+
+`/rule` is rule ka purane data par test dikhata hai, saal dar saal, NIFTY 50 ke saath. NIFTY 50 ka hisaab NIFTYBEES ETF ke bhaav se hota hai, kyunki NSE ke history server par index ka sirf 1 saal ka data hai. Test aaj ki NIFTY 100 list par hai, isliye result asli se thoda achha dikh sakta hai. Rule badalne ka koi command nahi hai, taaki paper trading ke beech rule na badle.
+
+> 25 Nov 2026 tak ke data par (14 Sep 2022 se, ₹50,000 se, tax se pehle) rule har saal +6.9% badha, aur NIFTY 50 (NIFTYBEES) +10.7%. Rule ki sabse badi girawat −28.7% thi, NIFTY 50 ki −15.2%. Yaani is test me rule NIFTY 50 se peeche raha. Bot ye har list ke saath batata hai. Har shaam naye data ke saath test dobara chalta hai, isliye `/rule` ke numbers isse thode alag ho sakte hain.
+
+**Paper trading:** `/paper start 50000` bhejo. Bot ₹50,000 nakli paise se har hafte ki list ke shares agle trading day ke opening bhaav par "khareedta" hai, aur bikri ke rule par "bechta" hai. Utna hi paisa likho jitna asli me lagane ka soch rahe ho, kyunki chhoti raqam par kharche ka hissa zyada hota hai.
+- Kharid ya bikri ke din Telegram par message aata hai, aur har hafte ke aakhri trading day ki shaam poora hisaab: nakli portfolio kitna badha, aur utna hi paisa NIFTY 50 me hota to kitna hota.
+- 13 hafte baad report card aata hai: kharche ke baad rule NIFTY 50 se aage raha ya nahi, aur girawat purane test se zyada to nahi thi. 13 hafte chhota time hai, isliye ek achha ya bura daur kismat bhi ho sakta hai.
+- Har hafte ki list result aane se pehle save hoti hai, aur use badalne ka koi command nahi hai.
+- Laptop band raha ho to bhi hisaab sahi rehta hai. Agli baar chalne par bot chhoote hue din NSE se le leta hai.
+
+> Buy list aur paper trading sirf seekhne ke liye hain. Ye pakka nahi hai aur investment advice nahi hai. Bot koi asli order nahi lagata.
+
+Pehli baar app NSE se 5 saal ka data leta hai (lagbhag 2,100 calls, 37 MB). NSE bahut tez poochne par computer ko kuch der ke liye block kar deta hai, isliye app sirf 2 call per second karta hai, aur isme 15–20 minute lagte hain. Uske baad roz shaam bas us din ka data aata hai.
 
 > Data NSE ka hai, 1–3 minute late. Sirf personal use aur seekhne ke liye. Ye investment advice nahi hai. NSE ki shart hai ki ye data commercial kaam ya real-time trading ke liye nahi hai.
 
@@ -108,6 +135,9 @@ Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono
 | Saare shares ke price | Wahi server, tool `cm_get_equity_stocks`, market time me har 2 minute. Ek call me 500 share tak aate hain, isliye A–Z aur 0–9 se shuru hone wale symbols alag-alag maange jaate hain. |
 | Company ke naam, aur ETF ko alag karna | NSE ki company list (`EQUITY_L.csv`), din me ek baar |
 | Market ka time aur chhutti | `sharesathi\holidays.json` |
+| Buy list ke liye roz ka purana data (5 saal) | NSE ka doosra MCP server (`https://mcp.nseindia.in/bhavcopy/cm/mcp`), tools `get_stock_history` aur `get_corporate_actions` (bonus, split, demerger), roz shaam |
+| NIFTY 100 ke shares | NSE ki list (`ind_nifty100list.csv`), hafte me ek baar |
+| Symbol badalna (jaise ZOMATO → ETERNAL) | NSE ki list (`symbolchange.csv`), hafte me ek baar |
 
 Market band hone ke baad (4:05 PM) app ek baar aakhri data leta hai. Uske baad agle trading day 9:00 AM tak NSE se data nahi maangta, kyunki tab tak data badalta nahi. Poore trading day me lagbhag 54 MB internet lagta hai.
 
@@ -123,7 +153,7 @@ tests/                 tests (python -m pytest)
 sharesathi/
   __main__.py          shuruaat: python -m sharesathi
   stopper.py           stop.bat ka kaam: saaf band karna
-  app.py               teen kaam saath me chalata hai: data, bot, messages
+  app.py               saare kaam saath me chalata hai: data, bot, messages, buy list
   config.py            settings
   holidays.json        NSE ki chhuttiyan
   market_hours.py      market khula hai ya band
@@ -135,6 +165,9 @@ sharesathi/
   telegram_api.py      Telegram Bot API client
   bot.py               aapke commands ka jawab deta hai
   portfolio.py         holdings file padhna, aur aapke shares ka P&L
+  history.py           buy list ke liye NSE se roz ka purana data
+  strategy.py          buy list ka rule, Groww ke kharche, aur rule ko din-ba-din chalana
+  research.py          roz shaam: data update, rule ka test, hafte ki list, paper trading
   notifier.py          apne aap aane wale messages aur alerts
   messages.py          messages ka text
 ```
@@ -146,5 +179,5 @@ Tests chalane ke liye: `python -m pip install -r requirements-dev.txt`, phir `py
 ## Aage ke steps
 2. Har share ka chart aur zyada detail
 3. News alerts: achhi ya buri khabar ke mark ke saath
-4. Buy/Hold/Sell signals, 5 saal ke purane data par test karke
+4. Aapke asli shares (`/portfolio`) par bhi bikri ke rule ke alerts
 5. Computer start hote hi app apne aap chale

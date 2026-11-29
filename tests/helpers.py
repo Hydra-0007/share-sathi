@@ -82,6 +82,9 @@ def app_env(data_dir: Path, telegram_url: str = NOWHERE) -> dict[str, str]:
             # so the app just sees "NSE is down" and a test never calls the real NSE.
             "SHARESATHI_NSE_LIVE_URL": f"{telegram_url}/nse/mcp",
             "SHARESATHI_STOCK_LIST_URL": f"{telegram_url}/nse/EQUITY_L.csv",
+            "SHARESATHI_NSE_HISTORY_URL": f"{telegram_url}/nse/history/mcp",
+            "SHARESATHI_INDEX_MEMBERS_URL": f"{telegram_url}/nse/nifty100.csv",
+            "SHARESATHI_SYMBOL_CHANGES_URL": f"{telegram_url}/nse/symbolchange.csv",
             "PYTHONIOENCODING": "utf-8",
             "PYTHONUNBUFFERED": "1",
         }
