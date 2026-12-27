@@ -10,7 +10,8 @@ from typing import Any
 
 import httpx
 
-from . import __version__
+from . import __version__, messages
+from .ai import LocalModel
 from .awake import KeepAwake
 from .bot import Bot
 from .collector import Collector
@@ -42,8 +43,12 @@ async def run(settings: Settings, calendar: MarketCalendar, config: TelegramConf
         history = McpClient(http, settings.nse_history_url, min_interval=HISTORY_CALL_GAP)
         research = Research(settings, calendar, history, http, store)
         api = TelegramApi(http, config.token, settings.telegram_api_url)
-        bot = Bot(api, config, settings.telegram_file, store, collector, calendar, research)
+        # Your AI model on this computer, if Ollama runs. Everything works without it too.
+        model = LocalModel(http, settings.ollama_url, settings.ollama_model)
+        bot = Bot(api, config, settings.telegram_file, store, collector, calendar, research, model)
         research.send = bot.send
+        research.ai = model
+        research.positions = lambda: messages.positions(store.holdings(), collector)
         notifier = Notifier(store, collector, calendar, bot.send)
         collector.indices_listeners.append(notifier.on_indices_update)
         collector.market_listeners.append(notifier.on_market_update)

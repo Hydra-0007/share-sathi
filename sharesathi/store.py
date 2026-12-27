@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS holdings (
     symbol     TEXT PRIMARY KEY,
     quantity   REAL NOT NULL CHECK (quantity > 0),
     avg_price  REAL NOT NULL CHECK (avg_price >= 0),
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    since      TEXT  -- when the share came into the record; the sell rule's fall counts from here
 );
 CREATE TABLE IF NOT EXISTS candles (
     symbol TEXT NOT NULL,
@@ -103,6 +104,10 @@ class Store:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(SCHEMA)
+            # Databases made before holdings had a "since" date get one now.
+            if "since" not in {row[1] for row in db.execute("PRAGMA table_info(holdings)")}:
+                db.execute("ALTER TABLE holdings ADD COLUMN since TEXT")
+            db.execute("UPDATE holdings SET since = updated_at WHERE since IS NULL")
             cutoff = (date.today() - MARKS_KEPT_FOR).isoformat()
             db.execute("DELETE FROM marks WHERE day < ?", (cutoff,))
 
@@ -205,32 +210,45 @@ class Store:
     # ---- your shares (a record only: nothing here places orders) ----
 
     def holdings(self) -> list[dict[str, Any]]:
+        """Your shares. "since" is the day each came into the record."""
         with self._connect() as db:
-            rows = db.execute("SELECT symbol, quantity, avg_price FROM holdings ORDER BY symbol").fetchall()
-        return [{"symbol": r[0], "quantity": r[1], "avg_price": r[2]} for r in rows]
+            rows = db.execute(
+                "SELECT symbol, quantity, avg_price, since FROM holdings ORDER BY symbol"
+            ).fetchall()
+        return [
+            {"symbol": r[0], "quantity": r[1], "avg_price": r[2], "since": datetime.fromisoformat(r[3]).date()}
+            for r in rows
+        ]
 
     def replace_holdings(self, holdings: Iterable[Any], when: datetime) -> None:
-        """Make the record match a holdings statement: what is not in it was sold."""
+        """Make the record match a holdings statement: what is not in it was sold.
+
+        A share that was in the record already keeps its "since" date.
+        """
         with self._connect() as db:
+            since = dict(db.execute("SELECT symbol, since FROM holdings").fetchall())
             db.execute("DELETE FROM holdings")
             db.executemany(
-                "INSERT INTO holdings (symbol, quantity, avg_price, updated_at) VALUES (?, ?, ?, ?)",
-                [(h.symbol, h.quantity, h.avg_price, when.isoformat()) for h in holdings],
+                "INSERT INTO holdings (symbol, quantity, avg_price, updated_at, since) VALUES (?, ?, ?, ?, ?)",
+                [
+                    (h.symbol, h.quantity, h.avg_price, when.isoformat(), since.get(h.symbol) or when.isoformat())
+                    for h in holdings
+                ],
             )
 
     def record_buy(self, symbol: str, quantity: float, price: float, when: datetime) -> dict[str, Any]:
         """Add a purchase. The average price becomes the cost of all shares over their number."""
         with self._connect() as db:
             row = db.execute(
-                "SELECT quantity, avg_price FROM holdings WHERE symbol = ?", (symbol,)
+                "SELECT quantity, avg_price, since FROM holdings WHERE symbol = ?", (symbol,)
             ).fetchone()
-            held, avg = row if row else (0.0, 0.0)
+            held, avg, since = row if row else (0.0, 0.0, None)
             total = held + quantity
             new_avg = (held * avg + quantity * price) / total
             db.execute(
-                "INSERT OR REPLACE INTO holdings (symbol, quantity, avg_price, updated_at) "
-                "VALUES (?, ?, ?, ?)",
-                (symbol, total, new_avg, when.isoformat()),
+                "INSERT OR REPLACE INTO holdings (symbol, quantity, avg_price, updated_at, since) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (symbol, total, new_avg, when.isoformat(), since or when.isoformat()),
             )
         return {"symbol": symbol, "quantity": total, "avg_price": new_avg}
 
@@ -272,11 +290,14 @@ class Store:
             rows = db.execute("SELECT symbol, MIN(day), MAX(day) FROM candles GROUP BY symbol").fetchall()
         return {r[0]: (date.fromisoformat(r[1]), date.fromisoformat(r[2])) for r in rows}
 
-    def load_candles(self) -> dict[str, list[Candle]]:
+    def load_candles(self, symbol: str | None = None) -> dict[str, list[Candle]]:
+        """Saved daily prices of every share, or of just `symbol`."""
         candles: dict[str, list[Candle]] = {}
+        where, args = ("WHERE symbol = ?", (symbol,)) if symbol else ("", ())
         with self._connect() as db:
             for row in db.execute(
-                "SELECT symbol, day, open, high, low, close, volume FROM candles ORDER BY symbol, day"
+                f"SELECT symbol, day, open, high, low, close, volume FROM candles {where} ORDER BY symbol, day",
+                args,
             ):
                 candles.setdefault(row[0], []).append(
                     Candle(date.fromisoformat(row[1]), row[2], row[3], row[4], row[5], row[6])
@@ -292,11 +313,14 @@ class Store:
                 [(symbol, a.ex_day.isoformat(), a.kind, a.purpose, a.factor) for a in actions],
             )
 
-    def load_actions(self) -> dict[str, list[Action]]:
+    def load_actions(self, symbol: str | None = None) -> dict[str, list[Action]]:
+        """Saved corporate actions of every share, or of just `symbol`."""
         actions: dict[str, list[Action]] = {}
+        where, args = ("WHERE symbol = ?", (symbol,)) if symbol else ("", ())
         with self._connect() as db:
             for row in db.execute(
-                "SELECT symbol, ex_day, kind, purpose, factor FROM corporate_actions ORDER BY symbol, ex_day"
+                f"SELECT symbol, ex_day, kind, purpose, factor FROM corporate_actions {where} ORDER BY symbol, ex_day",
+                args,
             ):
                 actions.setdefault(row[0], []).append(
                     Action(date.fromisoformat(row[1]), row[2], row[3], row[4])

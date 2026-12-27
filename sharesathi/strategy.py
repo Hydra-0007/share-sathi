@@ -301,16 +301,10 @@ class Market:
         if bench_change is None:
             return []
         found = []
-        window_start = self.bench.days[max(0, j - SMA_DAYS + 1)]
         for symbol, sector in self.members.items():
             series = self.stocks.get(symbol)
             i = series.at.get(day) if series else None
-            if series is None or i is None:
-                continue
-            # Some days of some shares are missing from NSE's history server. With
-            # many missing, the average and the 6-month change are not trustworthy.
-            present = i - bisect.bisect_left(series.days, window_start) + 1
-            if present < SMA_DAYS * MIN_PRESENT:
+            if series is None or i is None or not has_enough_history(series, i, self.bench, j):
                 continue
             sma, change = series.sma[i], series.change[i]
             close = series.close[i]
@@ -321,6 +315,18 @@ class Market:
             found.append(Pick(symbol, close, change, bench_change, close / sma - 1, sector))
         found.sort(key=lambda p: (-p.lead, p.symbol))
         return found[:SLOTS]
+
+
+def has_enough_history(series: Series, i: int, bench: Series, j: int) -> bool:
+    """Whether a share has prices on enough of the last SMA_DAYS sessions, up to its
+    session `i` (NIFTY 50's session `j`, the same day).
+
+    Some days of some shares are missing from NSE's history server. With many
+    missing, the average and the 6-month change are not trustworthy.
+    """
+    window_start = bench.days[max(0, j - SMA_DAYS + 1)]
+    present = i - bisect.bisect_left(series.days, window_start) + 1
+    return present >= SMA_DAYS * MIN_PRESENT
 
 
 def exit_reason(series: Series, i: int, peak: float) -> str | None:

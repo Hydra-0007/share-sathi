@@ -12,6 +12,7 @@ from .market_hours import IST, MarketStatus
 from .portfolio import ImportResult, Position
 from .portfolio import positions as portfolio_positions
 from .portfolio import totals as portfolio_totals
+from .signals import Status
 from .strategy import PAPER_WEEKS, Result, Session, Summary, max_drop
 
 KEY_INDICES = (
@@ -453,7 +454,8 @@ def position_line(row: Position) -> str:
     )
 
 
-def portfolio_text(rows: list[Position], now: datetime) -> str:
+def portfolio_text(rows: list[Position], now: datetime, sells: dict[str, str] | None = None) -> str:
+    """/portfolio. `sells` has the rule's sell signals by symbol, or is None before the rule has data."""
     if not rows:
         return NO_HOLDINGS
     total = portfolio_totals(rows)
@@ -469,7 +471,17 @@ def portfolio_text(rows: list[Position], now: datetime) -> str:
         top.append(f"{total.count - total.priced} share ka price nahi mila, wo total me nahi hain.")
     times = [p.as_of for p in rows if p.as_of]
     foot = [f"<i>Price: NSE, {when(max(times))}</i>"] if times else []
-    return _join(top, [position_line(p) for p in rows], foot + [NOT_AN_ORDER])
+    lines = []
+    for p in rows:
+        lines.append(position_line(p))
+        if sells and p.symbol in sells:
+            lines.append(f"   ⚠️ Rule ka bikri signal: {SELL_TEXT.get(sells[p.symbol], sells[p.symbol])}")
+    rule = []
+    if sells:
+        rule = ["⚠️ = rule ka bikri signal, pichle band bhaav par. Detail: <code>/check SYMBOL</code>"]
+    elif sells is not None:
+        rule = ["Rule ke hisaab se abhi kisi share par bikri signal nahi. Detail: <code>/check SYMBOL</code>"]
+    return _join(top, lines, rule + foot + [NOT_AN_ORDER])
 
 
 def import_summary(result: ImportResult, rows: list[Position]) -> str:
@@ -523,6 +535,8 @@ def help_text(move_threshold: float) -> str:
             "/alerts – aapke saare price alerts",
             "/delalert 3 – alert number 3 hatao",
             f"/move 3 – watchlist ka share kitne % hile to alert aaye (abhi: {move})",
+            "/check TCS – share rule ke hisaab se kaisa hai, aur aapke AI model ki raay",
+            "/ai – aapke laptop ka AI model (Ollama) mila ya nahi",
         ],
         [
             "<b>Apne aap aane wale messages</b>",
@@ -530,6 +544,8 @@ def help_text(move_threshold: float) -> str:
             "9:20 AM – market khulne ke baad ka haal",
             "3:45 PM – market band hone ki report, aapke portfolio ke saath",
             "Hafte ke aakhri trading day ki shaam – buy list, aur paper trading ka hisaab",
+            "Roz shaam NSE ka data aane ke baad – aapke shares par rule ka bikri signal, watchlist me "
+            "rule ka badlav, aur AI ka portfolio summary",
             f"Market time me – watchlist share {move} hile, NIFTY 50 har 1% hile, ya aapka price alert lage",
         ],
         "<i>Data NSE ka hai, 1–3 minute late. /buy aur /sell sirf hisaab rakhte hain, "
@@ -818,3 +834,148 @@ def paper_stopped(start: date | None, result: Result | None) -> str:
         )
     lines.append("Naya shuru karne ke liye: <code>/paper start 50000</code>")
     return "\n".join(lines)
+
+
+# ---------- the rule for one share: /check, your shares, your watchlist ----------
+
+SELL_TEXT = {
+    "trend": "200 din ke average ke neeche band hua",
+    "trailing": "record me aane ke baad ke sabse upar ke band bhaav se 15% se zyada neeche",
+}
+CHECK_USAGE = "Kaunsa share? Jaise: <code>/check TCS</code>"
+
+
+def rule_problems(status: Status) -> list[str]:
+    """Which of the buy list's conditions a share does not meet."""
+    found = []
+    if not status.above_sma:
+        found.append("200 din ke average ke neeche")
+    if not status.ahead:
+        found.append("6 mahine me NIFTY 50 se peeche")
+    if not status.near_high:
+        found.append("6 mahine ke sabse upar ke bhaav se 15% se zyada neeche")
+    return found
+
+
+def _tick(ok: bool) -> str:
+    return "✅" if ok else "❌"
+
+
+def _verdict(status: Status, on_list: bool) -> str:
+    if not status.enough:
+        return "<b>Rule:</b> 200 din ka poora data nahi, isliye rule is share par kuch nahi kehta."
+    if not status.buy_ok:
+        return "<b>Rule:</b> kharid ki shartein poori nahi (" + ", ".join(rule_problems(status)) + ")."
+    if not status.member:
+        return "<b>Rule:</b> kharid ki saari shartein poori. Par ye NIFTY 100 me nahi, isliye hafte ki list me nahi aata."
+    if on_list:
+        return "<b>Rule:</b> kharid ki saari shartein poori, aur ye is hafte ki buy list me hai."
+    return (
+        "<b>Rule:</b> kharid ki saari shartein poori. Hafte ki list me inme se NIFTY 50 se sabse aage "
+        "wale 5 shares aate hain: /picks"
+    )
+
+
+def check_text(
+    status: Status, name: str, holding: dict[str, Any] | None, on_list: bool, test: Summary | None
+) -> str:
+    """/check: where one share stands against the rule, at its latest close."""
+    head = f"🔎 <b>{esc(status.symbol)}</b>" + (f" · {esc(name)}" if name else "")
+    lines = [head, f"{day(_noon(status.day))} ka band bhaav: {rupees(status.close, 2)}"]
+    if status.sma is None:
+        lines.append("❌ 200 din ka average: itne din ka data nahi")
+    else:
+        gap = status.close / status.sma - 1
+        side = "upar" if gap > 0 else "neeche"
+        lines.append(
+            f"{_tick(status.above_sma)} 200 din ka average {rupees(status.sma, 2)}: "
+            f"band bhaav usse {abs(gap) * 100:.1f}% {side}"
+        )
+    if status.change is not None and status.bench_change is not None:
+        lines.append(f"{_tick(status.ahead)} 6 mahine me {frac(status.change)}, NIFTY 50 {frac(status.bench_change)}")
+    lines.append(
+        f"{_tick(status.near_high)} 6 mahine ke sabse upar ke bhaav {rupees(status.high, 2)} se "
+        f"{(1 - status.close / status.high) * 100:.1f}% neeche (15% tak chalta hai)"
+    )
+    lines.append(_verdict(status, on_list))
+    if holding:
+        held = f"💼 Aapke paas {quantity(holding['quantity'])} share (average {rupees(holding['avg_price'], 2)})."
+        if status.sell:
+            lines.append(f"{held} ⚠️ <b>Rule ka bikri signal:</b> {SELL_TEXT.get(status.sell, status.sell)}.")
+        elif status.peak:
+            lines.append(
+                f"{held} Rule ka bikri signal nahi. Record me aane ({long_day(holding['since'])}) ke baad "
+                f"sabse upar band bhaav {rupees(status.peak, 2)}, abhi usse "
+                f"{(1 - status.close / status.peak) * 100:.1f}% neeche (15% par signal)."
+            )
+    if test:
+        lines.append(test_line(test))
+    lines.append(NOT_ADVICE)
+    return "\n".join(lines)
+
+
+def check_download(symbol: str) -> str:
+    return f"⏳ {esc(symbol)} ka 5 saal ka data NSE se aa raha hai. Isme 10–20 second lagte hain."
+
+
+def rule_signals(day_: date, sells: list[Status], watch: list[Status], test: Summary | None) -> str:
+    """The evening message: new sell signals on your shares, and watchlist shares that changed."""
+    blocks: list[list[str] | str | None] = []
+    if sells:
+        lines = [f"⚠️ <b>Rule ka bikri signal</b> · {day(_noon(day_))} ke band bhaav par"]
+        for st in sells:
+            lines.append(f"<b>{esc(st.symbol)}</b> {rupees(st.close, 2)}: {SELL_TEXT.get(st.sell or '', st.sell)}")
+        blocks.append(lines)
+    if watch:
+        lines = [f"👀 <b>Watchlist me rule ka badlav</b> · {day(_noon(day_))} ke band bhaav par"]
+        for st in watch:
+            if st.buy_ok:
+                lines.append(f"📈 <b>{esc(st.symbol)}</b> ab rule ki kharid ki saari sharton me hai")
+            else:
+                why = ", ".join(rule_problems(st)) or "200 din ka poora data nahi"
+                lines.append(f"📉 <b>{esc(st.symbol)}</b> ab kharid ki sharton me nahi: {why}")
+        blocks.append(lines)
+    first = (sells or watch)[0].symbol
+    blocks.append([f"Detail: <code>/check {esc(first)}</code>"] + ([test_line(test)] if test else []) + [NOT_ADVICE])
+    return _join(*blocks)
+
+
+# ---------- your local AI model (Ollama) ----------
+
+AI_THINKING = "🤖 Aapke AI model ki raay aa rahi hai. Laptop par isme ek-do minute lag sakte hain."
+AI_FAILED = (
+    "🤖 AI model ne jawab nahi diya. Upar ke numbers aur rule ka haal pakka hai. "
+    "/ai se dekho model chal raha hai ya nahi."
+)
+AI_WARNING = "<i>Ye AI ki raay hai, galat ho sakti hai. Pakke numbers upar wale message me hain.</i>"
+
+
+def ai_note(model: str | None, text: str) -> str:
+    """The AI's note for /check."""
+    return _join(f"🤖 <b>AI ki raay</b> · {esc(model or 'AI')}", esc(text), AI_WARNING)
+
+
+def ai_summary(day_: date, model: str | None, text: str) -> str:
+    """The evening portfolio summary written by the AI."""
+    return _join(
+        f"🤖 <b>Aapke shares, {day(_noon(day_))}</b> · AI ({esc(model or 'AI')})",
+        esc(text),
+        "<i>Ye AI ki raay hai, galat ho sakti hai. Pakke numbers: /portfolio</i>",
+    )
+
+
+def ai_status(url: str, model: str | None) -> str:
+    """/ai"""
+    if model:
+        return _join(
+            f"🤖 Aapka AI model mila: <b>{esc(model)}</b> (Ollama, {esc(url)})",
+            "Ye /check ke saath share ka haal samjhata hai, aur roz shaam aapke shares ka chhota summary "
+            "likhta hai. Buy ya sell ka faisla ye nahi karta. Wo rule karta hai, aur faisla aapka.",
+            "Doosra model chahiye to SHARESATHI_OLLAMA_MODEL me uska naam likho.",
+        )
+    return _join(
+        f"🤖 Ollama me koi AI model nahi mila ({esc(url)}).",
+        "Ollama chal raha hai? Usme koi model download kiya hai? Command: "
+        "<code>ollama pull MODEL_KA_NAAM</code>",
+        "AI ke bina bhi /check aur saare signals chalte hain, bas AI ki raay nahi aati.",
+    )

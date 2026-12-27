@@ -61,3 +61,32 @@ def test_status_line_for_a_holiday(calendar):
     assert "Aaj chhutti hai" in line
     assert "Prakash Gurpurb" in line
     assert "Wed 25 Nov, 9:15 AM" in line
+
+
+def test_ai_status():
+    from sharesathi.messages import ai_status
+
+    found = ai_status("http://127.0.0.1:11434", "qwen2.5:7b")
+    assert "<b>qwen2.5:7b</b>" in found and "faisla aapka" in found
+    missing = ai_status("http://127.0.0.1:11434", None)
+    assert "koi AI model nahi mila" in missing and "ollama pull" in missing
+
+
+def test_rule_signals_text():
+    from datetime import date
+
+    from sharesathi.messages import rule_signals
+    from sharesathi.signals import Status
+
+    day = date(2026, 12, 24)
+    sell = Status("TCS", day, 3410.0, 3520.0, -0.04, 0.05, 3900.0, True, True, sell="trend", peak=3900.0)
+    left = Status("INFY", day, 1500.0, 1550.0, 0.01, 0.05, 1600.0, True, True)
+    joined = Status("WIPRO", day, 300.0, 250.0, 0.2, 0.05, 310.0, True, True)
+
+    text = rule_signals(day, [sell], [left, joined], None)
+
+    assert "⚠️ <b>Rule ka bikri signal</b> · Thu 24 Dec ke band bhaav par" in text
+    assert "<b>TCS</b> ₹3,410.00: 200 din ke average ke neeche band hua" in text
+    assert "📉 <b>INFY</b> ab kharid ki sharton me nahi: 200 din ke average ke neeche, 6 mahine me NIFTY 50 se peeche" in text
+    assert "📈 <b>WIPRO</b> ab rule ki kharid ki saari sharton me hai" in text
+    assert "Detail: <code>/check TCS</code>" in text
