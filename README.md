@@ -87,52 +87,49 @@ Pehli baar app NSE se 5 saal ka data leta hai (lagbhag 2,100 calls, 37 MB). NSE 
 5. BotFather ek token dega, kuch aisa: `123456789:AAHk3...xyz`
 6. Token copy karo, `start.bat` wali kaali window me paste karo (right-click ya Ctrl+V), phir Enter dabao.
 7. Window ek link dikhayegi, jaise `https://t.me/aapka_bot?start=123456`. Use kholo aur Telegram me **START** dabao.
-8. Telegram par "Jud gaya" message aa jayega. Bas, setup poora.
+8. Telegram par "Jud gaya" message aa jayega. Bas, setup poora. Iske baad app background me chalne lagta hai (neeche step 4).
 
 Token aur aapka chat `data\telegram.json` me save hota hai. Agli baar ye steps nahi aayenge.
 
 > Token password jaisa hota hai. Use kisi ko na bhejo, aur GitHub par upload na karo. `data` folder `.gitignore` me hai, isliye wo apne aap upload nahi hoga. Galti se token kisi ko chala jaye to BotFather me `/revoke` bhejo, `data\telegram.json` delete karo, aur start.bat dobara chalao.
 
-### 4. Chalao
+### 4. Chalao: start.bat (sirf ek baar)
 Folder me **start.bat** par double-click karo.
-- Pehli baar 1–2 minute lagenge, kyunki zaroori packages install hote hain.
-- Kaali window khuli rehni chahiye. Use minimize kar sakte ho.
-- Trading day par app subah 8:30 se shaam ka kaam khatam hone tak (zyada se zyada raat 9 baje) laptop ko apne aap Sleep me nahi jaane deta. Screen band ho sakti hai. Chhutti ke din ye sirf subah ka message jaane tak hota hai.
-- Lid band karne ya Sleep dabane par laptop so jata hai, aur app bhi ruk jata hai. Laptop subah apne aap jaage, iske liye neeche step 6 dekho.
+- Pehli baar 1–2 minute lagenge, kyunki zaroori packages install hote hain. Phir upar step 3 wala Telegram setup aata hai.
+- Setup ke baad Share Sathi **background me** chalne lagta hai, bina kaali window ke. Telegram par "Share Sathi chalu ho gaya" message aata hai, aur kaali window 30 second me apne aap band ho jati hai.
 
-Window normally chup rehti hai. Usme sirf dikkat ke messages aate hain. App ke saare messages `data\sharesathi.log` file me jaate hain.
+Iske baad start.bat dobara chalane ki zaroorat nahi:
+- Laptop restart ho to login karte hi Share Sathi apne aap chalta hai.
+- Monday se Friday subah 8:30 baje laptop Sleep me ho to Windows use jagata hai, aur app chalta hai. Charger laga ho ya na ho. Screen band hi rehti hai.
+- Trading day par app 8:30 se shaam ka kaam khatam hone tak (zyada se zyada raat 9 baje) laptop ko Sleep me nahi jaane deta. Chhutti ke din ye sirf subah ka message jaane tak hota hai. Uske baad laptop apni normal setting se so jata hai.
+- Raat ko laptop **Sleep** karo (Start → Power → Sleep, ya lid band). **Shut down** kiya laptop apne aap on nahi hota.
+- Laptop bag me rakhna ho to pehle Shut down karo. Sleep wala laptop bag me bhi 8:30 baje jaag jayega aur garam ho sakta hai.
 
-### 5. Band karna: stop.bat
-Jab bhi app band karna ho, folder me **stop.bat** par double-click karo.
+Pehli baar start.bat aakhir me poochta hai ki wake test karna hai ya nahi. Test me laptop 3 minute baad apne aap jaagta hai aur Telegram par "Wake test" message bhejta hai. Ye test zaroor karo, kyunki har laptop timer se nahi jaagta. Test ka haal `data\wake-test.log` me likha jata hai.
 
-- Ye app se kehta hai ki saaf tareeke se band ho jao. 2–3 second me app band ho jata hai, aur start.bat wali kaali window bhi apne aap band ho jati hai.
-- "Share Sathi band ho gaya" message aane ke baad Telegram par koi message nahi aayega. Dobara chalu karne ke liye start.bat chalao.
+start.bat kabhi dobara chala do to kuch nahi bigadta. App chal raha ho to chalta rehta hai, aur band ho to background me chalu ho jata hai. Share Sathi ka folder kahin aur le jao, to start.bat ek baar dobara chalao, taaki autostart naye folder se chale.
+
+App ke saare messages `data\sharesathi.log` file me jaate hain.
+
+**start.bat Windows me ye badalta hai:**
+- Windows Task Scheduler me "Share Sathi" naam ka task banata hai. Isi se app login par aur 8:30 baje chalta hai. Task Scheduler kholke aap use dekh sakte ho.
+- Windows ki **Allow wake timers** setting chalu karta hai, charger aur battery dono par. Iske bina Windows laptop ko time par nahi jagata. autostart_off.bat ise wapas pehle jaisa kar deta hai.
+
+Restart ke baad app login karne par hi chalta hai. Windows Update raat me restart kare to bhi login ho jaye, iske liye Settings → Accounts → Sign-in options me **Use my sign-in info to automatically finish setting up after an update** on karo.
+
+Autostart na lag paye (jaise Windows "Access is denied" bole), to app pehle ki tarah isi kaali window me chalta hai. Tab window khuli rehni chahiye, aur laptop Sleep me gaya to app ruk jayega. Autostart ke liye start.bat par right-click karke **Run as administrator** chuno.
+
+### 5. Band karna: stop.bat aur autostart_off.bat
+**stop.bat** app ko abhi ke liye band karta hai. Agle login par, ya agli subah 8:30 baje, app phir chalu ho jayega. stop.bat ye bhi batata hai.
+
+- Ye app se kehta hai ki saaf tareeke se band ho jao. 2–3 second me app band ho jata hai. App kaali window me chal raha ho to wo window bhi apne aap band ho jati hai.
 - App pehle se band ho to stop.bat bata dega ki kuch band karne ki zaroorat nahi hai.
 - App atak gaya ho ya jawab na de, to stop.bat 20 second intezaar karke use zabardasti rok deta hai.
 - stop.bat sirf Share Sathi ko band karta hai. Chalta hua app `data\sharesathi.lock` file par lock rakhta hai, aur stop.bat isi lock se pehchanta hai ki app chal raha hai. Lock na mile to wo kisi program ko haath nahi lagata, isliye koi doosra program galti se band nahi hota.
 
-Ye bhi chal sakta hai: kaali window khud band kar do, ya usme Ctrl+C dabao. Dono me data ka nuksaan nahi hota.
+**autostart_off.bat** Share Sathi ko hamesha ke liye band karta hai: Task Scheduler ka task hatata hai, Allow wake timers setting wapas pehle jaisi karta hai, aur app band karta hai. Dobara chalana ho to start.bat chalao. Wo autostart bhi wapas chalu kar dega.
 
-### 6. Apne aap chalana: autostart_on.bat
-Laptop raat bhar Sleep me rahe aur subah ki report phir bhi time par aaye, iske liye folder me **autostart_on.bat** par double-click karo. Pehle start.bat se Telegram setup poora hona chahiye.
-
-Iske baad:
-- Windows me login karte hi Share Sathi apne aap chalta hai, bina kaali window ke. Telegram par "Share Sathi chalu ho gaya" message aata hai.
-- Monday se Friday subah 8:30 baje Windows laptop ko Sleep se jagata hai, aur app chalu karta hai. Charger laga ho ya na ho. Screen band hi rehti hai. Kaam khatam hone ke baad laptop apni normal setting se phir so jata hai.
-- Raat ko laptop **Sleep** karo (Start → Power → Sleep, ya lid band). **Shut down** kiya laptop apne aap on nahi hota.
-- Laptop bag me rakhna ho to pehle Shut down karo. Sleep wala laptop bag me bhi 8:30 baje jaag jayega aur garam ho sakta hai.
-- stop.bat app ko sirf abhi ke liye band karta hai. Agle login par, ya agli subah 8:30 baje, app phir chalu ho jayega. Autostart hamesha ke liye hatana ho to **autostart_off.bat** chalao.
-
-autostart_on.bat ye karta hai:
-- Windows Task Scheduler me "Share Sathi" naam ka task banata hai. Task Scheduler kholke aap use dekh sakte ho.
-- Windows ki **Allow wake timers** setting chalu karta hai, charger aur battery dono par. Iske bina Windows laptop ko time par nahi jagata. autostart_off.bat ise wapas pehle jaisa kar deta hai.
-- Aakhir me poochta hai ki test karna hai ya nahi. Test me laptop 3 minute baad apne aap jaagta hai aur Telegram par "Wake test" message bhejta hai. Pehli baar test zaroor karo, kyunki har laptop timer se nahi jaagta. Test ka haal `data\wake-test.log` me likha jata hai.
-
-Restart ke baad app login karne par hi chalta hai. Windows Update raat me restart kare to bhi login ho jaye, iske liye Settings → Accounts → Sign-in options me **Use my sign-in info to automatically finish setting up after an update** on karo.
-
-Kabhi Windows "Access is denied" bole, to autostart_on.bat par right-click karke **Run as administrator** chuno.
-
-Share Sathi ka folder kahin aur le gaye, to autostart_on.bat dobara chalao. Task purane folder ka pata yaad rakhta hai.
+App kaali window me chal raha ho to window khud band kar do, ya usme Ctrl+C dabao. Isme bhi data ka nuksaan nahi hota.
 
 ## Dikkat aaye to
 
@@ -141,10 +138,11 @@ Share Sathi ka folder kahin aur le gaye, to autostart_on.bat dobara chalao. Task
 | "Windows protected your PC" | **More info** dabao, phir **Run anyway**. Ya ZIP par right-click → Properties → **Unblock** tick karo, phir ZIP dobara extract karo. |
 | "Python 3.11 ya usse naya version nahi mila" | Upar ka step 1 karo. **Add python.exe to PATH** tick karna zaroori hai. |
 | "Telegram ne bot token mana kar diya" | `data\telegram.json` delete karo aur start.bat dobara chalao. Phir naya token daalo. |
-| Telegram par message nahi aa rahe | Kaali window khuli hai, ya autostart chalu hai? Laptop sleep me nahi hai? Telegram par `/market` bhej ke dekho. |
-| "Share Sathi pehle se chal raha hai" | App ek hi baar chalta hai. Doosri kaali window dekho. Autostart chalu ho to app bina window ke chalta hai. **stop.bat** chala ke phir start.bat chalao. |
-| App band karna hai | **stop.bat** par double-click karo. Autostart bhi hatana ho to **autostart_off.bat**. |
-| Subah laptop apne aap nahi jaaga | Laptop Sleep me tha, Shut down nahi? autostart_on.bat dobara chala ke test karo. Test me jaage par subah nahi, to Windows raat me laptop ko Hibernate kar deta hoga: Power Options → Change plan settings → Change advanced power settings → Sleep → **Hibernate after** → Never. Lid band karke test fail ho to lid khuli rakh ke dekho. Kuch naye laptop ("Modern Standby" wale, autostart_on.bat batata hai) timer se jaagte hi nahi. |
+| Telegram par message nahi aa rahe | Laptop Sleep me to nahi? start.bat ek baar chalao: app band ho to wo use background me chalu kar dega. Phir Telegram par `/market` bhej ke dekho. |
+| "Share Sathi pehle se chal raha hai" | App ek hi baar chalta hai. Doosri kaali window dekho, ya app background me chal raha hoga. **stop.bat** chala ke phir start.bat chalao. |
+| App band karna hai | Abhi ke liye **stop.bat**. Hamesha ke liye **autostart_off.bat**. |
+| "Access is denied", ya autostart nahi laga | start.bat par right-click karke **Run as administrator** chuno. Tab tak app kaali window me chalta hai. |
+| Subah laptop apne aap nahi jaaga | Laptop Sleep me tha, Shut down nahi? Test dobara karne ke liye autostart_off.bat, phir start.bat chalao. start.bat test phir poochega. Test me jaage par subah nahi, to Windows raat me laptop ko Hibernate kar deta hoga: Power Options → Change plan settings → Change advanced power settings → Sleep → **Hibernate after** → Never. Lid band karke test fail ho to lid khuli rakh ke dekho. Kuch naye laptop ("Modern Standby" wale, start.bat batata hai) timer se jaagte hi nahi. |
 | Kuch aur | `data\sharesathi.log` file bhejo. Usme app ke saare messages hote hain. |
 
 ## Har saal: NSE holiday list
@@ -167,10 +165,9 @@ Market band hone ke baad (4:05 PM) app ek baar aakhri data leta hai. Uske baad a
 ## Code ka structure
 
 ```
-start.bat              app chalu karo (double-click)
-stop.bat               app band karo (double-click)
-autostart_on.bat       app ko login par aur weekdays ki subah 8:30 par apne aap chalao (double-click)
-autostart_off.bat      autostart hatao (double-click)
+start.bat              pehli baar setup, phir app background me, restart ke baad bhi (double-click, ek baar)
+stop.bat               app abhi ke liye band karo (double-click)
+autostart_off.bat      app hamesha ke liye band karo, autostart hatao (double-click)
 requirements.txt       Python package (sirf httpx)
 requirements-dev.txt   tests ke liye: upar wala package, pytest, aur openpyxl (test ki Excel files banane ke liye)
 tests/                 tests (python -m pytest)
@@ -178,7 +175,7 @@ tests/                 tests (python -m pytest)
 sharesathi/
   __main__.py          shuruaat: python -m sharesathi
   stopper.py           stop.bat ka kaam: saaf band karna
-  autostart.py         autostart_on.bat aur autostart_off.bat ka kaam: Task Scheduler ka task, wake timers, wake test
+  autostart.py         autostart: Task Scheduler ka task, wake timers, wake test, aur autostart_off.bat ka kaam
   awake.py             kaam ke time laptop ko Sleep me jaane se rokna
   app.py               saare kaam saath me chalata hai: data, bot, messages, buy list
   config.py            settings
@@ -199,9 +196,9 @@ sharesathi/
   messages.py          messages ka text
 ```
 
-Developer ke liye: `python -m sharesathi` app chalata hai, aur `python -m sharesathi --stop` use band karta hai (stop.bat yahi chalata hai). `--autostart on` aur `--autostart off` autostart ki bat files chalati hain. Task Scheduler ka task `pythonw.exe -m sharesathi --background` chalata hai (bina window ke, bina kuch pooche), aur wake test `--wake-test`.
+Developer ke liye: `python -m sharesathi` app ko isi window me chalata hai, aur `python -m sharesathi --stop` use band karta hai (stop.bat yahi chalata hai). start.bat pehle `--setup` (Telegram setup, sirf pehli baar) aur phir `--autostart on` chalata hai. autostart_off.bat `--autostart off` chalata hai. Task Scheduler ka task `pythonw.exe -m sharesathi --background` chalata hai (bina window ke, bina kuch pooche), aur wake test `--wake-test`. `SHARESATHI_AUTOSTART=0` ho to start.bat autostart nahi lagata, aur app window me chalta hai. Tests yahi karte hain.
 
-Tests chalane ke liye: `python -m pip install -r requirements-dev.txt`, phir `python -m pytest`. Tests NSE ya Telegram se baat nahi karte. Telegram ki jagah ek nakli local server use hota hai. GitHub Actions har push par yahi tests Windows aur Linux par chalata hai. Windows par wo start.bat, stop.bat, autostart_on.bat aur autostart_off.bat ko bhi chala ke dekhta hai.
+Tests chalane ke liye: `python -m pip install -r requirements-dev.txt`, phir `python -m pytest`. Tests NSE ya Telegram se baat nahi karte. Telegram ki jagah ek nakli local server use hota hai. GitHub Actions har push par yahi tests Windows aur Linux par chalata hai. Windows par wo start.bat, stop.bat aur autostart_off.bat ko bhi chala ke dekhta hai.
 
 ## Aage ke steps
 2. Har share ka chart aur zyada detail

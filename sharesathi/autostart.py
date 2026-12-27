@@ -1,7 +1,8 @@
-"""Autostart on Windows: autostart_on.bat and autostart_off.bat.
+"""Autostart on Windows: the second half of start.bat, and autostart_off.bat.
 
-autostart_on.bat adds the task "Share Sathi" to Windows Task Scheduler. The task
-starts the app without a window:
+After the first-time setup, start.bat adds the task "Share Sathi" to Windows
+Task Scheduler and starts the app with it, so the app runs in the background
+from then on. The task starts the app without a window:
 - when you log in to Windows, so the app runs again after a restart
 - at 8:30 AM from Monday to Friday, and it wakes the computer from Sleep for that
 
@@ -11,8 +12,9 @@ running app carries on. The app keeps the computer awake while it has work
 (awake.py).
 
 Windows wakes a computer for a task only while the power setting "Allow wake
-timers" is on, so autostart_on.bat turns it on, on charger and on battery.
-autostart_off.bat removes the task and puts that setting back the way it was.
+timers" is on, so start.bat turns it on, on charger and on battery.
+autostart_off.bat removes the task, puts that setting back the way it was, and
+stops the app. Running start.bat again sets everything up again.
 
 A computer that is shut down cannot be woken like this. Sleep works, and on
 most computers Hibernate too.
@@ -42,7 +44,7 @@ from . import messages
 from .awake import WAKE_AT, kept_awake
 from .config import PROJECT_DIR, Settings
 from .market_hours import IST, now_ist
-from .stopper import app_is_running
+from .stopper import app_is_running, request_stop
 from .telegram_api import TelegramApi, TelegramError, TelegramTokenError
 from .telegram_setup import load
 
@@ -55,6 +57,8 @@ WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 TEST_AFTER = timedelta(minutes=3)
 TEST_TRIES_FOR = 300.0  # seconds: after waking up, the WiFi can take a while to connect
 TEST_RETRY_EVERY = 10.0
+START_WAIT = 60.0  # seconds for the app to start in the background
+DISABLED = 2  # exit code when SHARESATHI_AUTOSTART=0: start.bat then runs the app in its window
 
 # "Allow wake timers" in Power Options. Its values: 0 off, 1 on, 2 only important timers.
 SLEEP_GROUP = "238c9fa8-0aad-41ed-83f4-97be242c8f20"
@@ -67,13 +71,17 @@ SETTING_PATH = (
     " → Sleep → Allow wake timers"
 )
 ON_TEXT = f"""
-Autostart chalu ho gaya:
-- Windows me login karte hi Share Sathi apne aap chalega, bina kaali window ke.
+Share Sathi ab background me chalta rahega. start.bat dobara chalane ki zaroorat nahi:
+- Laptop restart ho to login karte hi Share Sathi apne aap chalega, bina kaali window ke.
 - Monday se Friday subah {WAKE_TIME} baje laptop Sleep me ho to Windows use jagayega, aur app chalega.
 - Raat ko laptop Sleep karo, Shut down nahi. Shut down kiya laptop apne aap on nahi hota.
 - Laptop bag me rakhna ho to pehle Shut down karo. Sleep wala laptop bag me bhi jaag jayega.
-- App abhi ke liye band karna ho to stop.bat. Autostart hatana ho to autostart_off.bat.
+- Abhi ke liye band karna ho to stop.bat. Hamesha ke liye band karna ho to autostart_off.bat.
 """
+NOT_STARTED_TEXT = (
+    "Share Sathi background me chalu nahi hua. Ab ye isi window me chalega.\n"
+    r"Wajah data\sharesathi.log me ho sakti hai."
+)
 WAKE_TIMERS_BY_HAND = (
     '"Allow wake timers" setting nahi badal paye. Iske bina laptop time par nahi jaagega. Ise khud chalu karo:\n'
     f"{SETTING_PATH} → On battery aur Plugged in, dono par Enable."
@@ -94,36 +102,68 @@ Test {at} baje chalega. Ab laptop ko Sleep karo: Start → Power → Sleep.
 """
 
 
-# ---------- autostart_on.bat ----------
+# ---------- start.bat: autostart on ----------
 
 
 def turn_on(settings: Settings, ask: Callable[[str], str] = input) -> int:
-    """Add the autostart task, turn on wake timers, and offer the wake test. Returns the exit code."""
+    """Add or refresh the autostart task, and make sure the app runs in the background.
+
+    The exit code is 0 when the app runs in the background. Otherwise start.bat runs
+    it in its own window, as before.
+    """
     if sys.platform != "win32":
         print("Autostart sirf Windows par chalta hai.")
         return 1
+    if not settings.autostart:
+        return DISABLED
     config = load(settings.telegram_file)
     if config is None or config.chat_id is None:
-        print("Pehle start.bat chalao aur Telegram setup poora karo. Phir autostart_on.bat chalao.")
+        print("Pehle Telegram setup poora karo: start.bat chalao.")
         return 1
     pythonw = Path(sys.executable).with_name("pythonw.exe")  # Python without a window
     if not pythonw.exists():
-        print(f"{pythonw} nahi mila. start.bat ek baar chalao, phir autostart_on.bat dobara chalao.")
+        print(f"{pythonw} nahi mila.")
         return 1
+    first_time = not is_on()
     user = _windows_user()
+    # Made again every time, so the task follows the folder if it was moved.
     xml = app_task_xml(user, pythonw, PROJECT_DIR, first_wake(now_ist()))
     if not _create_task(TASK_NAME, xml, settings.data_dir):
         return 1
-    print(ON_TEXT)
-    print(_turn_on_wake_timers(settings.autostart_file))
+    wake_timers = _turn_on_wake_timers(settings.autostart_file)
+    if first_time:
+        print(ON_TEXT)
+    if wake_timers or first_time:
+        print(wake_timers or '"Allow wake timers" setting pehle se chalu hai.')
     if app_is_running(settings.lock_path):
-        print("Share Sathi abhi chal raha hai, aur chalta rahega.")
-    elif _schtasks("/run", "/tn", TASK_NAME).returncode == 0:
-        print('Share Sathi ab bina window ke chalu ho raha hai. Telegram par "chalu ho gaya" message aayega.')
-    if _has_modern_standby():
-        print(MODERN_STANDBY_TEXT)
-    _offer_wake_test(settings, user, pythonw, ask)
+        print("Share Sathi pehle se chal raha hai, aur chalta rahega.")
+    elif not _start_in_background(settings):
+        print(NOT_STARTED_TEXT)
+        return 1
+    else:
+        print('Share Sathi background me chalu ho gaya. Telegram par "chalu ho gaya" message aayega.')
+    if first_time:
+        if _has_modern_standby():
+            print(MODERN_STANDBY_TEXT)
+        _offer_wake_test(settings, user, pythonw, ask)
     return 0
+
+
+def is_on() -> bool:
+    """True when the autostart task is in Task Scheduler."""
+    return sys.platform == "win32" and _schtasks("/query", "/tn", TASK_NAME).returncode == 0
+
+
+def _start_in_background(settings: Settings) -> bool:
+    """Start the app with the task, the same way as at login. True once it runs."""
+    if _schtasks("/run", "/tn", TASK_NAME).returncode != 0:
+        return False
+    deadline = time.monotonic() + START_WAIT
+    while not app_is_running(settings.lock_path):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.5)
+    return True
 
 
 def _offer_wake_test(settings: Settings, user: str, pythonw: Path, ask: Callable[[str], str]) -> None:
@@ -139,15 +179,16 @@ def _offer_wake_test(settings: Settings, user: str, pythonw: Path, ask: Callable
         print(TEST_STEPS.format(at=messages.clock(at), wake=WAKE_TIME))
 
 
-def _turn_on_wake_timers(saved: Path) -> str:
+def _turn_on_wake_timers(saved: Path) -> str | None:
+    """Turn on "Allow wake timers". Returns what to tell you, or None if it was on already."""
     current = read_wake_timers()
     if current is None:
         return WAKE_TIMERS_BY_HAND
     scheme, ac, dc = current
-    if not saved.exists():  # keep what it was before the first autostart_on.bat
+    if not saved.exists():  # keep what it was before start.bat first changed it
         _write_json(saved, {"scheme": scheme, "ac": ac, "dc": dc})
     if ac == dc == WAKE_TIMERS_ON:
-        return '"Allow wake timers" setting pehle se chalu hai.'
+        return None
     if not write_wake_timers(scheme, WAKE_TIMERS_ON, WAKE_TIMERS_ON):
         return WAKE_TIMERS_BY_HAND
     return (
@@ -160,7 +201,7 @@ def _turn_on_wake_timers(saved: Path) -> str:
 
 
 def turn_off(settings: Settings) -> int:
-    """Remove the autostart tasks and put the wake timers setting back. Returns the exit code."""
+    """Remove the autostart tasks, put the wake timers setting back, and stop the app."""
     if sys.platform != "win32":
         print("Autostart sirf Windows par chalta hai.")
         return 1
@@ -174,12 +215,13 @@ def turn_off(settings: Settings) -> int:
         print('"Allow wake timers" setting wapas pehle jaisi kar di.')
     elif restored is False:
         print(f'"Allow wake timers" setting wapas nahi badal paye. Chaho to khud badlo: {SETTING_PATH}.')
-    print("Ab Share Sathi sirf start.bat se chalega. App abhi chal raha ho to stop.bat se band kar sakte ho.")
-    return 0
+    code = request_stop(settings.lock_path, settings.pid_path, settings.stop_request_path)
+    print("Share Sathi dobara chalana ho to start.bat chalao. Wo autostart bhi wapas chalu kar dega.")
+    return code
 
 
 def _restore_wake_timers(saved: Path) -> bool | None:
-    """True if put back, False if that failed, None if autostart_on.bat saved nothing."""
+    """True if put back, False if that failed, None if start.bat saved nothing."""
     try:
         raw = json.loads(saved.read_text(encoding="utf-8"))
         scheme, ac, dc = str(raw["scheme"]), int(raw["ac"]), int(raw["dc"])
@@ -385,7 +427,7 @@ def _create_task(name: str, xml: str, folder: Path) -> bool:
     print(f'Windows Task Scheduler me "{name}" task nahi ban paya:')
     print((result.stderr or result.stdout).strip())
     if not _is_admin():
-        print('autostart_on.bat par right-click karke "Run as administrator" chuno, aur dobara koshish karo.')
+        print('Autostart ke liye start.bat par right-click karke "Run as administrator" chuno.')
     return False
 
 

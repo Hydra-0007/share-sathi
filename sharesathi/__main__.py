@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from . import __version__, autostart
-from .app import run
+from .app import pair, run
 from .config import Settings, load_settings
 from .market_hours import MarketCalendar
 from .stopper import (
@@ -21,7 +21,7 @@ from .stopper import (
     write_pid_file,
 )
 from .telegram_api import TelegramTokenError
-from .telegram_setup import ensure_config, load
+from .telegram_setup import TelegramConfig, ensure_config, load
 
 log = logging.getLogger("sharesathi")
 
@@ -39,6 +39,11 @@ def main(argv: list[str] | None = None) -> int:
         "--stop", action="store_true", help="stop the running app (stop.bat uses this)"
     )
     modes.add_argument(
+        "--setup",
+        action="store_true",
+        help="only the first-time Telegram setup, then end (start.bat uses this)",
+    )
+    modes.add_argument(
         "--background",
         action="store_true",
         help="run without a window and ask nothing (the autostart task uses this)",
@@ -46,8 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument(
         "--autostart",
         choices=("on", "off"),
-        help="on Windows, start the app at login and at 8:30 AM on weekdays, waking the "
-        "computer from Sleep, or stop doing that (autostart_on.bat and autostart_off.bat)",
+        help="on Windows, run the app in the background from now on: at login, and at 8:30 AM "
+        "on weekdays after waking the computer from Sleep (start.bat uses this). "
+        "off undoes that and stops the app (autostart_off.bat)",
     )
     modes.add_argument(
         "--wake-test",
@@ -63,7 +69,13 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = load_settings()
     if args.stop:
-        return request_stop(settings.lock_path, settings.pid_path, settings.stop_request_path)
+        code = request_stop(settings.lock_path, settings.pid_path, settings.stop_request_path)
+        if code == 0 and autostart.is_on():
+            print(
+                "Autostart chalu hai, isliye agle login par, ya agli subah 8:30 baje, ye phir chalu ho jayega.\n"
+                "Hamesha ke liye band karna ho to autostart_off.bat chalao."
+            )
+        return code
     if args.autostart == "on":
         return autostart.turn_on(settings)
     if args.autostart == "off":
@@ -71,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.wake_test:
         return autostart.wake_test(settings)
 
+    if args.setup and _telegram_ready(settings):
+        return 0  # set up already: start.bat goes on to start the app
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     lock = InstanceLock(settings.lock_path)
     if not lock.acquire():
@@ -89,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     # it for as long as the lock is held, even during the first-time Telegram setup.
     write_pid_file(settings.pid_path)
     try:
-        return _run_app(settings, background=args.background)
+        return _run_app(settings, background=args.background, setup_only=args.setup)
     except Exception:
         # Without this, the reason for a crash would be only in the console window.
         log.exception("Share Sathi stopped because of an unexpected error")
@@ -99,7 +113,13 @@ def main(argv: list[str] | None = None) -> int:
         lock.release()
 
 
-def _run_app(settings: Settings, *, background: bool = False) -> int:
+def _telegram_ready(settings: Settings) -> bool:
+    """True once the bot token is saved and your Telegram account is connected."""
+    saved = load(settings.telegram_file)
+    return saved is not None and saved.chat_id is not None
+
+
+def _run_app(settings: Settings, *, background: bool = False, setup_only: bool = False) -> int:
     _setup_logging(settings.log_path)
     try:
         calendar = MarketCalendar.from_file(settings.holidays_file)
@@ -118,6 +138,9 @@ def _run_app(settings: Settings, *, background: bool = False) -> int:
     else:
         config = ensure_config(settings.telegram_file, settings.telegram_api_url)
         _disable_console_quick_edit()
+    if setup_only:
+        return _connect_telegram(settings, calendar, config)
+    if not background:
         log.info("Share Sathi %s starting", __version__)
         print(
             "Share Sathi chal raha hai. Ye window khuli rehne do. Minimize kar sakte ho.\n"
@@ -127,6 +150,23 @@ def _run_app(settings: Settings, *, background: bool = False) -> int:
         asyncio.run(run(settings, calendar, config))
     except (KeyboardInterrupt, StopRequested):
         print("\nShare Sathi band ho gaya.")
+    except TelegramTokenError:
+        log.error("Telegram rejected the bot token")
+        print(
+            "\nTelegram ne bot token mana kar diya. Shayad BotFather me token badal gaya hai.\n"
+            f"{settings.telegram_file} file delete karo aur start.bat dobara chalao."
+        )
+        return 1
+    return 0
+
+
+def _connect_telegram(settings: Settings, calendar: MarketCalendar, config: TelegramConfig) -> int:
+    """start.bat's first-time setup: wait in this window until your Telegram is connected."""
+    try:
+        asyncio.run(pair(settings, calendar, config))
+    except KeyboardInterrupt:
+        print("\nSetup beech me ruk gaya. start.bat dobara chalao.")
+        return 1
     except TelegramTokenError:
         log.error("Telegram rejected the bot token")
         print(

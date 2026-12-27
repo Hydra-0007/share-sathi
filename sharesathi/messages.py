@@ -387,7 +387,7 @@ def startup_message(now: datetime, status: MarketStatus) -> str:
 
 
 def wake_test(now: datetime) -> str:
-    """Sent by the wake test that autostart_on.bat offers."""
+    """Sent by the wake test that start.bat offers the first time."""
     return _join(
         f"⏰ <b>Wake test: {clock(now)}</b>",
         "Windows ne time par Share Sathi ka test chalaya, aur internet bhi mil gaya.",

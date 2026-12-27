@@ -119,11 +119,18 @@ class Bot:
             return False
         return True
 
-    async def run(self) -> None:
+    async def run(self, *, until_paired: bool = False) -> None:
+        """Answer your messages, for as long as the app runs.
+
+        With `until_paired` (start.bat's first-time setup), only connect your Telegram
+        account, then return. The app in the background answers everything after that.
+        """
         me = await self._connect()
         self._username = str(me.get("username") or "")
         if self._config.chat_id is None:
             self._show_pairing_steps()
+        elif until_paired:
+            return
         else:
             now = now_ist()
             await self.send(messages.startup_message(now, self._calendar.status(now)))
@@ -152,10 +159,14 @@ class Bot:
                     raise
                 except Exception:
                     log.exception("Could not answer a Telegram message")
+                if until_paired and self._config.chat_id is not None:
+                    break  # the rest is for the app in the background
             if updates and offset is not None:
                 # Remember where we stopped, so a restart does not answer the
                 # same messages twice.
                 self._store.set_meta("telegram_offset", str(offset))
+            if until_paired and self._config.chat_id is not None:
+                return
 
     def _load_offset(self) -> int | None:
         try:

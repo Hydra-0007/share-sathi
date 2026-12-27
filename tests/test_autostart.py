@@ -1,11 +1,15 @@
-"""Autostart: the Task Scheduler tasks, the app in the background, and the wake test.
+"""Autostart: the first-time setup, the Task Scheduler tasks, the app in the
+background, and the wake test.
 
 Adding the real tasks on Windows is tested in test_windows_scripts.py.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import PureWindowsPath
@@ -13,9 +17,11 @@ from pathlib import PureWindowsPath
 import pytest
 
 from sharesathi import autostart
+from sharesathi.__main__ import main
 from sharesathi.stopper import InstanceLock
+from sharesathi.store import Store
 
-from .helpers import REPO, app_env, ist, run_sharesathi, write_paired_config
+from .helpers import CHAT_ID, REPO, TOKEN, app_env, ist, run_sharesathi, write_paired_config
 
 NS = {"t": autostart.TASK_NS}
 USER = "S-1-5-21-1111111111-2222222222-3333333333-1001"
@@ -91,6 +97,51 @@ def test_autostart_is_only_for_windows(tmp_path, switch):
     assert "sirf Windows par" in result.stdout
 
 
+def test_stop_says_when_autostart_brings_the_app_back(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SHARESATHI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(autostart, "is_on", lambda: True)
+
+    assert main(["--stop"]) == 0
+
+    out = capsys.readouterr().out
+    assert "chal nahi raha" in out
+    assert "agli subah 8:30 baje" in out and "autostart_off.bat" in out
+
+
+# ---------- start.bat's first step (python -m sharesathi --setup) ----------
+
+
+def test_setup_does_nothing_once_done(tmp_path):
+    data = tmp_path / "data"
+    write_paired_config(data)
+
+    result = run_sharesathi("--setup", env=app_env(data))  # no Telegram server: it must not call one
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == ""
+
+
+def test_setup_connects_telegram_then_ends(tmp_path, telegram, background):
+    data = tmp_path / "data"
+    data.mkdir()
+    # The token was pasted already, but Telegram is not connected yet.
+    (data / "telegram.json").write_text(json.dumps({"token": TOKEN}), encoding="utf-8")
+    setup = background([sys.executable, "-m", "sharesathi", "--setup"], app_env(data, telegram.url))
+    deadline = time.monotonic() + 60
+    while not (found := re.search(r"/start (\d{6})", setup.output())):
+        assert setup.process.poll() is None, setup.output()
+        assert time.monotonic() < deadline, f"no pairing code shown:\n{setup.output()}"
+        time.sleep(0.2)
+
+    telegram.user_sends(f"/start {found.group(1)}")
+
+    assert setup.process.wait(timeout=60) == 0, setup.output()  # start.bat goes on to autostart
+    assert telegram.wait_for("Jud gaya", 5)
+    assert json.loads((data / "telegram.json").read_text(encoding="utf-8"))["chat_id"] == CHAT_ID
+    # The app in the background starts after this message, so it does not answer it again.
+    assert Store(data / "sharesathi.db").get_meta("telegram_offset") == "2"
+
+
 # ---------- the app in the background (python -m sharesathi --background) ----------
 
 # Like pythonw.exe, which the autostart task uses: no console, so no stdin, stdout or stderr.
@@ -163,6 +214,6 @@ def test_wake_test_without_the_telegram_setup(tmp_path):
 
 
 def test_batch_files_use_crlf():
-    for name in ("autostart_on.bat", "autostart_off.bat"):
+    for name in ("start.bat", "stop.bat", "autostart_off.bat"):
         raw = (REPO / name).read_bytes()
         assert raw.count(b"\r\n") == raw.count(b"\n"), name

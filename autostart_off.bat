@@ -1,6 +1,7 @@
 @echo off
-rem Share Sathi ka autostart hatao: is file par double-click karo.
-rem Iske baad app sirf start.bat se chalega.
+rem Share Sathi ko hamesha ke liye band karo: is file par double-click karo.
+rem Ye autostart hatata hai, "Allow wake timers" wapas pehle jaisa karta hai,
+rem aur app band karta hai. Dobara chalana ho to start.bat chalao.
 setlocal
 cd /d "%~dp0"
 title Share Sathi autostart band
