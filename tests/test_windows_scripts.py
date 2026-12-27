@@ -121,7 +121,8 @@ def test_start_bat_sets_up_autostart_and_autostart_off_bat_removes_it(tmp_path):
 
         assert again.returncode == 0, again.stdout + again.stderr
         assert "pehle se chal raha hai, aur chalta rahega" in again.stdout, again.stdout
-        assert "chalta rahega" not in again.stdout and "Test karna hai" not in again.stdout
+        assert "background me chalta rahega" not in again.stdout, again.stdout
+        assert "Test karna hai" not in again.stdout, again.stdout
 
         lock.release()  # the app "stopped", so autostart_off.bat finds nothing to stop
         off = _batch("autostart_off.bat", env)
