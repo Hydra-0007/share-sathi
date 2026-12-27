@@ -11,11 +11,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import messages, portfolio
+from . import ai, messages, portfolio, signals
+from .ai import LocalModel
 from .collector import Collector
 from .market_hours import MarketCalendar, now_ist
 from .messages import esc, num, quantity, rupees
-from .research import Research
+from .research import NotReady, Research
 from .store import Store
 from .telegram_api import FileTooLarge, TelegramApi, TelegramError, TelegramTokenError
 from .telegram_setup import TelegramConfig
@@ -39,6 +40,8 @@ COMMANDS = [
     ("alerts", "Aapke price alerts"),
     ("delalert", "Alert hatao, jaise /delalert 3"),
     ("move", "Kitne % move par alert aaye, jaise /move 3"),
+    ("check", "Share rule ke hisaab se kaisa hai, jaise /check TCS"),
+    ("ai", "Aapka AI model (Ollama) mila ya nahi"),
     ("help", "Saare commands"),
 ]
 
@@ -70,6 +73,7 @@ class Bot:
         collector: Collector,
         calendar: MarketCalendar,
         research: Research | None = None,
+        ai_model: LocalModel | None = None,
     ) -> None:
         self._api = api
         self._config = config
@@ -78,6 +82,8 @@ class Bot:
         self._collector = collector
         self._calendar = calendar
         self._research = research
+        self._ai = ai_model
+        self._background: set[asyncio.Task[None]] = set()  # AI notes being written
         self._username = ""
         # Until your Telegram is connected, the bot waits for this code.
         self._pair_code = None if config.chat_id else f"{secrets.randbelow(10**6):06d}"
@@ -225,6 +231,14 @@ class Bot:
         if isinstance(document, dict):
             await self._api.send_message(chat_id, await self._import_holdings(document))
             return
+        command, args = _command(text)
+        if command == "check":
+            await self._check_command(chat_id, args)
+            return
+        if command == "ai":
+            model = await self._ai.find_model(fresh=True) if self._ai else None
+            await self._api.send_message(chat_id, messages.ai_status(self._ai.url if self._ai else "", model))
+            return
         await self._api.send_message(chat_id, self.reply(text))
 
     async def _import_holdings(self, document: dict[str, Any]) -> str:
@@ -296,12 +310,7 @@ class Bot:
 
     def reply(self, text: str) -> str:
         """The answer to one message from you."""
-        if text.startswith("/"):
-            parts = text[1:].split(maxsplit=1)
-            command = parts[0].split("@")[0].lower() if parts else ""
-            args = parts[1].split() if len(parts) > 1 else []
-        else:
-            command, args = "price", text.split()  # a plain share name means "show its price"
+        command, args = _command(text)
         handler = self._handlers.get(command)
         if handler is None:
             return "Ye command samajh nahi aaya. Saare commands ke liye /help bhejo."
@@ -350,7 +359,78 @@ class Bot:
         return messages.positions(self._store.holdings(), self._collector)
 
     def _portfolio(self, args: list[str]) -> str:
-        return messages.portfolio_text(self._positions(), now_ist())
+        return messages.portfolio_text(self._positions(), now_ist(), self._sell_signals())
+
+    def _sell_signals(self) -> dict[str, str] | None:
+        """The rule's sell signals on your shares, at the latest close. None before the rule has data."""
+        market = self._research.market if self._research else None
+        if market is None:
+            return None
+        found = {}
+        for holding in self._store.holdings():
+            status = signals.status(market, holding["symbol"], holding["since"])
+            if status is not None and status.day == market.days[-1] and status.sell:
+                found[holding["symbol"]] = status.sell
+        return found
+
+    # ---------- /check ----------
+
+    async def check(self, args: list[str]) -> tuple[str, str | None]:
+        """The /check answer, and the facts for your AI model's note (None: nothing to explain)."""
+        if not args:
+            return messages.CHECK_USAGE, None
+        research = self._research
+        if research is None or research.market is None:
+            return messages.LOADING, None
+        symbol, suggestions = self._check_symbol(args, research)
+        if symbol is None:
+            query = esc(" ".join(args))
+            if suggestions:
+                listed = ", ".join(f"<code>{esc(s)}</code>" for s in suggestions)
+                return f"'{query}' se ye share mile: {listed}\nJaise: <code>/check {esc(suggestions[0])}</code>", None
+            return f"'{query}' naam ka koi NSE share nahi mila. NSE symbol likho, jaise TCS, INFY, RELIANCE.", None
+        holding = next((h for h in self._store.holdings() if h["symbol"] == symbol), None)
+        try:
+            status = await research.check(symbol, holding["since"] if holding else None)
+        except NotReady:
+            return messages.LOADING, None
+        if status is None:
+            return f"{esc(symbol)} ka purana data NSE se nahi mila. Thodi der baad dobara bhejo.", None
+        name = self._collector.names.get(symbol, "")
+        on_list = research.on_latest_list(symbol)
+        text = messages.check_text(status, name, holding, on_list, research.test)
+        return text, ai.check_facts(status, name, holding, on_list, research.test)
+
+    def _check_symbol(self, args: list[str], research: Research) -> tuple[str | None, list[str]]:
+        exact = "".join(args).upper().strip(",")
+        market = research.market
+        known = self._collector.names.keys() | self._collector.quotes.keys()
+        if exact in known or (market is not None and exact in market.stocks):
+            return exact, []
+        return self._find(" ".join(args))
+
+    async def _check_command(self, chat_id: int, args: list[str]) -> None:
+        research = self._research
+        if args and research is not None:
+            symbol, _ = self._check_symbol(args, research)
+            if symbol is not None and research.needs_download(symbol):
+                await self._api.send_message(chat_id, messages.check_download(symbol))
+        text, facts = await self.check(args)
+        model = await self._ai.find_model() if self._ai and facts else None
+        await self._api.send_message(chat_id, text + (f"\n\n{messages.AI_THINKING}" if model else ""))
+        if model and facts:
+            task = asyncio.create_task(self._send_ai_note(chat_id, facts))
+            self._background.add(task)  # keep a reference until it is done
+            task.add_done_callback(self._background.discard)
+
+    async def _send_ai_note(self, chat_id: int, facts: str) -> None:
+        assert self._ai is not None
+        try:
+            note = await self._ai.write(ai.CHECK_TASK, facts)
+            reply = messages.ai_note(self._ai.model, note) if note else messages.AI_FAILED
+            await self._api.send_message(chat_id, reply)
+        except Exception:
+            log.exception("Could not send the AI's note")
 
     def _buy(self, args: list[str]) -> str:
         usage = "Aise likho: <code>/buy TCS 10 3500</code> (10 share, ₹3,500 ke bhaav par)"
@@ -576,6 +656,15 @@ class Bot:
             return "0.5 se 20 ke beech number do, jaise <code>/move 3</code>"
         self._store.set_meta("move_threshold", f"{value:g}")
         return f"✅ Ab watchlist ka share {value:g}% hile to alert aayega."
+
+
+def _command(text: str) -> tuple[str, list[str]]:
+    """The command and its words. A plain share name means "show its price"."""
+    if text.startswith("/"):
+        parts = text[1:].split(maxsplit=1)
+        command = parts[0].split("@")[0].lower() if parts else ""
+        return command, parts[1].split() if len(parts) > 1 else []
+    return "price", text.split()
 
 
 def _parse_quantity(text: str) -> float | None:

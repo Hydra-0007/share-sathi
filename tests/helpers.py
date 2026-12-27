@@ -87,6 +87,8 @@ def app_env(data_dir: Path, telegram_url: str = NOWHERE) -> dict[str, str]:
             "SHARESATHI_SYMBOL_CHANGES_URL": f"{telegram_url}/nse/symbolchange.csv",
             # start.bat would add a real Windows scheduled task. Only the CI test of that turns it on.
             "SHARESATHI_AUTOSTART": "0",
+            # Never a real Ollama on the computer running the tests: the fake answers 503.
+            "SHARESATHI_OLLAMA_URL": f"{telegram_url}/ollama",
             "PYTHONIOENCODING": "utf-8",
             "PYTHONUNBUFFERED": "1",
         }

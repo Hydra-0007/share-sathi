@@ -17,10 +17,12 @@ from typing import Any
 
 import httpx
 
-from . import history, messages, strategy
+from . import ai, history, messages, signals, strategy
+from .ai import LocalModel
 from .config import Settings
 from .market_hours import MarketCalendar, now_ist
 from .nse_client import McpClient, NseBlocked, NseError
+from .portfolio import Position
 from .store import Store
 from .strategy import BENCHMARK, PAPER_WEEKS, Market, Summary
 from .telegram_api import TelegramTokenError
@@ -40,6 +42,7 @@ MIN_PAPER_CAPITAL = 5_000.0
 MAX_PAPER_CAPITAL = 10_00_00_000.0  # Rs 10 crore
 
 Send = Callable[[str], Awaitable[bool]]
+Positions = Callable[[], list[Position]]
 
 
 class NotReady(Exception):
@@ -61,6 +64,8 @@ class Research:
         self._http = http
         self._store = store
         self.send: Send | None = None
+        self.ai: LocalModel | None = None  # writes the evening summary of your shares
+        self.positions: Positions | None = None  # your shares with their latest prices
         self.market: Market | None = None
         self.test: Summary | None = None
         self.test_capital = TEST_CAPITAL
@@ -93,7 +98,9 @@ class Research:
             await self._rebuild(members)
         if self.market is not None:
             await self._publish(now)
+            await self._rule_signals()
             if complete:
+                await self._ai_summary(expected, now)
                 self.up_to_date = expected
 
     def expected_day(self, now: datetime) -> date:
@@ -156,7 +163,10 @@ class Research:
         if bench_last is None:
             return changed, False
 
-        needed = set(members) | self._held_in_paper()
+        core = set(members) | self._held_in_paper()
+        # Your shares and your watchlist too, for their sell signals and /check.
+        yours = {h["symbol"] for h in self._store.holdings()} | set(self._store.watchlist())
+        needed = (core | yours) - {BENCHMARK}
         todo = [
             s
             for s in sorted(needed)
@@ -169,7 +179,10 @@ class Research:
             changed |= await self._download(todo, ranges, renames, start, bench_last)
         changed |= await self._update_actions(sorted(needed | {BENCHMARK}), renames, start, now)
         # A share that could not be downloaded (NSE's firewall, an error) is asked again later.
-        complete = bench_last >= expected and all(self._asked_for.get(s) == bench_last for s in todo)
+        # Your own shares do not hold up the rest: NSE may not know one of them at all.
+        complete = bench_last >= expected and all(
+            self._asked_for.get(s) == bench_last for s in todo if s in core
+        )
         return changed, complete
 
     async def _download(
@@ -334,6 +347,121 @@ class Research:
         if self.send is None:
             return False
         return bool(await self.send(text))
+
+    # ---------- the rule on your shares and your watchlist ----------
+
+    async def _rule_signals(self) -> None:
+        """Tell once about each new sell signal on your shares and each watchlist change.
+
+        Only shares with a price on the newest session count, so nothing is told
+        from old prices. What was told is remembered, and saved only after the
+        message went out.
+        """
+        market = self.market
+        assert market is not None
+        newest = market.days[-1]
+        sells: list[signals.Status] = []
+        changes: list[signals.Status] = []
+        remember: dict[str, str] = {}
+        for holding in self._store.holdings():
+            status = signals.status(market, holding["symbol"], holding["since"])
+            if status is None or status.day != newest:
+                continue
+            key = f"rule:holding:{holding['symbol']}"
+            state = f"{holding['since'].isoformat()}:{status.sell or 'ok'}"  # a new holding starts afresh
+            if self._store.get_meta(key) != state:
+                remember[key] = state
+                if status.sell:
+                    sells.append(status)
+        for symbol in self._store.watchlist():
+            status = signals.status(market, symbol)
+            if status is None or status.day != newest:
+                continue
+            key = f"rule:watchlist:{symbol}"
+            state = "buy" if status.buy_ok else "no"
+            before = self._store.get_meta(key)
+            if before != state:
+                remember[key] = state
+                if before is not None:  # a share just added is not news
+                    changes.append(status)
+        if sells or changes:
+            if not await self._send(messages.rule_signals(newest, sells, changes, self.test)):
+                return
+        for key, state in remember.items():
+            self._store.set_meta(key, state)
+
+    async def _ai_summary(self, day: date, now: datetime) -> None:
+        """Once on a trading evening, after the day's data: your AI model sums up your shares."""
+        if self.ai is None or self.positions is None or self.market is None or day != now.date():
+            return
+        if self._store.get_mark(day, "ai_summary"):
+            return
+        rows = self.positions()
+        if not rows or await self.ai.find_model() is None:
+            return
+        self._store.set_mark(day, "ai_summary", "tried")  # one try an evening, even if the model fails
+        since = {h["symbol"]: h["since"] for h in self._store.holdings()}
+        statuses = {}
+        for row in rows:
+            status = signals.status(self.market, row.symbol, since.get(row.symbol))
+            if status is not None and status.day == day:
+                statuses[row.symbol] = status
+        closes = self.market.bench.close
+        bench_change = closes[-1] / closes[-2] - 1 if len(closes) > 1 and self.market.days[-1] == day else None
+        facts = ai.portfolio_facts(day, rows, statuses, bench_change, self.test)
+        text = await self.ai.write(ai.SUMMARY_TASK, facts)
+        if text:
+            await self._send(messages.ai_summary(day, self.ai.model, text))
+
+    # ---------- /check ----------
+
+    def needs_download(self, symbol: str) -> bool:
+        """Whether /check has to fetch this share's history first, which takes a while."""
+        return self.market is not None and symbol != BENCHMARK and symbol not in self.market.stocks
+
+    async def check(self, symbol: str, since: date | None) -> signals.Status | None:
+        """Where a share stands against the rule, at its latest close. Fetches its prices if needed."""
+        market = self.market
+        if market is None:
+            raise NotReady()
+        newest = market.days[-1]
+        series = market.stocks.get(symbol)
+        stale = series is None or series.days[-1] < newest
+        if symbol != BENCHMARK and stale and self._asked_for.get(symbol) != newest:
+            await self._fetch(market, symbol, newest)
+        return signals.status(market, symbol, since)
+
+    async def _fetch(self, market: Market, symbol: str, newest: date) -> None:
+        """Download one share's missing prices and corporate actions, then rebuild just its prices."""
+        saved = self._store.load_snapshot("symbol_changes")
+        renames = history.renames_from_json(saved[0]) if saved else {}
+        rows = (await asyncio.to_thread(self._store.load_candles, symbol)).get(symbol, [])
+        start = newest - timedelta(days=HISTORY_DAYS)
+        since = rows[-1].day + timedelta(days=1) if rows else start
+        try:
+            candles = await history.stock_candles(self._client, symbol, since, renames)
+        except NseError as exc:
+            log.warning("Prices of %s for /check: %s", symbol, exc)
+            return
+        self._asked_for[symbol] = newest
+        if candles:
+            await asyncio.to_thread(self._store.save_candles, symbol, candles)
+        try:
+            found: list[strategy.Action] = []
+            for name in [symbol] + [old for old, _ in renames.get(symbol, [])]:
+                found += await history.corporate_actions(self._client, name, start, newest)
+            await asyncio.to_thread(self._store.replace_actions, symbol, found)
+        except NseError as exc:
+            log.warning("Corporate actions of %s for /check: %s", symbol, exc)  # the saved ones stay
+        rows = (await asyncio.to_thread(self._store.load_candles, symbol)).get(symbol, [])
+        actions = (await asyncio.to_thread(self._store.load_actions, symbol)).get(symbol, [])
+        if rows:
+            factors = strategy.adjustment_factors(rows, actions)
+            market.stocks[symbol] = strategy.Series.build(symbol, rows, factors)
+
+    def on_latest_list(self, symbol: str) -> bool:
+        latest = self._store.latest_weekly_list()
+        return bool(latest) and any(p.get("symbol") == symbol for p in latest["payload"])
 
     def _week_end_due(self, expected: date) -> date:
         """The last session of a week, on or before `expected`, per the market calendar."""

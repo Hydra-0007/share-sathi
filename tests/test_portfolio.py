@@ -277,7 +277,8 @@ def test_buy_and_sell_commands(bot, store):
     reply = bot.reply("/sell TCS 5 4100")
     assert "Bache: 15" in reply
     assert "P&amp;L: +₹1,750 (average ₹3,750.00 tha)" in reply
-    assert store.holdings() == [{"symbol": "TCS", "quantity": 15.0, "avg_price": 3750.0}]
+    [held] = store.holdings()
+    assert (held["symbol"], held["quantity"], held["avg_price"]) == ("TCS", 15.0, 3750.0)
 
     assert "saare 15 share" in bot.reply("/sell TCS all")
     assert store.holdings() == []

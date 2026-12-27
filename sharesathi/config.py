@@ -24,6 +24,8 @@ class Settings:
     index_members_url: str  # NSE's NIFTY 100 list
     symbol_changes_url: str  # NSE's list of symbol changes
     telegram_api_url: str
+    ollama_url: str  # your local AI model, for /check notes and the evening summary
+    ollama_model: str  # empty: the app picks the model by itself
     indices_interval: int  # seconds between index updates in market hours
     stocks_interval: int  # seconds between full stock scans in market hours
     idle_interval: int  # seconds between checks while the market is closed
@@ -76,6 +78,8 @@ def load_settings() -> Settings:
         symbol_changes_url=os.environ.get("SHARESATHI_SYMBOL_CHANGES_URL")
         or "https://nsearchives.nseindia.com/content/equities/symbolchange.csv",
         telegram_api_url=os.environ.get("SHARESATHI_TELEGRAM_API_URL") or "https://api.telegram.org",
+        ollama_url=os.environ.get("SHARESATHI_OLLAMA_URL") or "http://127.0.0.1:11434",
+        ollama_model=os.environ.get("SHARESATHI_OLLAMA_MODEL", "").strip(),
         # The minimums stop a typo from flooding NSE with requests.
         indices_interval=_env_int("SHARESATHI_INDICES_INTERVAL", 60, minimum=30),
         stocks_interval=_env_int("SHARESATHI_STOCKS_INTERVAL", 120, minimum=60),
