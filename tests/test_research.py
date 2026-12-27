@@ -121,6 +121,24 @@ def test_no_list_while_the_day_is_not_out_yet(settings, calendar, store, fake, l
     assert not saved["sent"]
 
 
+def test_up_to_date_once_the_day_is_in(settings, calendar, store, fake, lists_saved):
+    """The app keeps the computer awake in the evening until this is today."""
+    seen = {}
+
+    async def steps(research, sent):
+        fill(fake, calendar, date(2026, 11, 19))  # NSE has Thursday only
+        await research.refresh(evening(LIST_DAY))
+        seen["before"] = research.up_to_date
+        fill(fake, calendar, LIST_DAY)
+        await research.refresh(evening(LIST_DAY) + timedelta(minutes=30))
+        seen["after"] = research.up_to_date
+
+    scenario(settings, calendar, store, fake, steps)
+
+    assert seen["before"] is None
+    assert seen["after"] == LIST_DAY
+
+
 def test_paper_trading_follows_the_list(settings, calendar, store, fake, lists_saved):
     replies = {}
 
