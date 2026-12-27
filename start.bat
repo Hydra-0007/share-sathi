@@ -1,5 +1,6 @@
 @echo off
-rem Share Sathi for Windows: double-click this file to start the app.
+rem Share Sathi for Windows: double-click this file once. After the first-time
+rem setup, the app runs in the background, also after a restart (autostart).
 setlocal
 cd /d "%~dp0"
 title Share Sathi
@@ -32,7 +33,22 @@ if errorlevel 1 (
     copy /y requirements.txt ".venv\requirements.installed" >nul
 )
 
-rem ---- 4. Start the app ----
+rem ---- 4. First time only: connect Telegram. It asks in this window ----
+".venv\Scripts\python.exe" -m sharesathi --setup
+if %errorlevel% equ 3 goto already_running
+if errorlevel 1 goto app_failed
+
+rem ---- 5. Run in the background from now on: at login, and at 8:30 AM on weekdays ----
+echo.
+".venv\Scripts\python.exe" -m sharesathi --autostart on
+if errorlevel 1 goto in_window
+echo.
+echo Ye window 30 second me apne aap band ho jayegi. Abhi band karni ho to koi bhi key dabao.
+timeout /t 30 >nul
+exit /b 0
+
+:in_window
+rem Autostart is off or did not work: run the app in this window, as before.
 echo.
 ".venv\Scripts\python.exe" -m sharesathi
 if %errorlevel% equ 3 goto already_running

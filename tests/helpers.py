@@ -85,6 +85,8 @@ def app_env(data_dir: Path, telegram_url: str = NOWHERE) -> dict[str, str]:
             "SHARESATHI_NSE_HISTORY_URL": f"{telegram_url}/nse/history/mcp",
             "SHARESATHI_INDEX_MEMBERS_URL": f"{telegram_url}/nse/nifty100.csv",
             "SHARESATHI_SYMBOL_CHANGES_URL": f"{telegram_url}/nse/symbolchange.csv",
+            # start.bat would add a real Windows scheduled task. Only the CI test of that turns it on.
+            "SHARESATHI_AUTOSTART": "0",
             "PYTHONIOENCODING": "utf-8",
             "PYTHONUNBUFFERED": "1",
         }
@@ -175,6 +177,8 @@ class FakeTelegram:
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self._updates: list[dict[str, Any]] = []  # messages "you" sent the bot, not fetched yet
+        self._next_update_id = 1
         self._changed = threading.Condition()
         fake = self
 
@@ -221,8 +225,26 @@ class FakeTelegram:
                 return {"ok": True, "result": {"message_id": len(self.sent)}}
         if method == "getUpdates":
             time.sleep(0.3)  # a short long-poll, so the bot does not spin
-            return {"ok": True, "result": []}
+            with self._changed:
+                updates, self._updates = self._updates, []
+            return {"ok": True, "result": updates}
         return {"ok": False, "error_code": 400, "description": f"Unknown method {method}"}
+
+    def user_sends(self, text: str) -> None:
+        """As if you sent `text` to the bot from your Telegram."""
+        with self._changed:
+            self._updates.append(
+                {
+                    "update_id": self._next_update_id,
+                    "message": {
+                        "chat": {"id": CHAT_ID},
+                        "from": {"first_name": "Test"},
+                        "date": int(time.time()),
+                        "text": text,
+                    },
+                }
+            )
+            self._next_update_id += 1
 
     def wait_for(self, text: str, timeout: float) -> bool:
         """True once the app has sent a message containing `text`."""

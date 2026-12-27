@@ -88,18 +88,24 @@ def test_pythonw_runs_the_app_in_the_background(tmp_path, telegram, background):
     os.environ.get("GITHUB_ACTIONS") != "true",
     reason="changes this computer's scheduled tasks and power settings, so it runs only in CI",
 )
-def test_autostart_on_then_off(tmp_path):
+def test_start_bat_sets_up_autostart_and_autostart_off_bat_removes_it(tmp_path):
     data = tmp_path / "data"
     write_paired_config(data)
     env = app_env(data)
+    del env["SHARESATHI_AUTOSTART"]  # this test adds the real task
     before = autostart.read_wake_timers()
     assert before is not None
+    # As if the app ran already, so start.bat does not start it with the task. That
+    # copy would use the project's own data folder, not this test's.
+    lock = InstanceLock(data / "sharesathi.lock")
+    assert lock.acquire()
     try:
-        on = _batch("autostart_on.bat", env, typed="h\n")  # h: add the wake test too
+        start = _batch("start.bat", env, typed="h\n")  # h: the wake test too
 
-        assert on.returncode == 0, on.stdout + on.stderr
-        assert "Autostart chalu ho gaya" in on.stdout, on.stdout
-        assert "Test " in on.stdout and "baje chalega" in on.stdout, on.stdout
+        assert start.returncode == 0, start.stdout + start.stderr
+        assert "background me chalta rahega" in start.stdout, start.stdout
+        assert "pehle se chal raha hai, aur chalta rahega" in start.stdout, start.stdout
+        assert "baje chalega" in start.stdout, start.stdout  # the wake test
         task = autostart._schtasks("/query", "/tn", autostart.TASK_NAME, "/xml")
         assert task.returncode == 0, task.stdout + task.stderr
         assert "<WakeToRun>true</WakeToRun>" in task.stdout, task.stdout
@@ -109,8 +115,15 @@ def test_autostart_on_then_off(tmp_path):
         assert test_task.returncode == 0, test_task.stdout + test_task.stderr
         assert "--wake-test" in test_task.stdout, test_task.stdout
         now = autostart.read_wake_timers()
-        assert now is not None and now[1:] == (1, 1), on.stdout
+        assert now is not None and now[1:] == (1, 1), start.stdout
 
+        again = _batch("start.bat", env)  # nothing to ask or explain the second time
+
+        assert again.returncode == 0, again.stdout + again.stderr
+        assert "pehle se chal raha hai, aur chalta rahega" in again.stdout, again.stdout
+        assert "chalta rahega" not in again.stdout and "Test karna hai" not in again.stdout
+
+        lock.release()  # the app "stopped", so autostart_off.bat finds nothing to stop
         off = _batch("autostart_off.bat", env)
 
         assert off.returncode == 0, off.stdout + off.stderr
@@ -119,4 +132,5 @@ def test_autostart_on_then_off(tmp_path):
         assert autostart._schtasks("/query", "/tn", autostart.TEST_TASK_NAME).returncode != 0
         assert autostart.read_wake_timers() == before
     finally:
+        lock.release()
         run_sharesathi("--autostart", "off", env=env)  # never leave the tasks behind
