@@ -132,6 +132,8 @@ Restart ke baad app login karne par hi chalta hai. Windows Update raat me restar
 
 Kabhi Windows "Access is denied" bole, to autostart_on.bat par right-click karke **Run as administrator** chuno.
 
+Share Sathi ka folder kahin aur le gaye, to autostart_on.bat dobara chalao. Task purane folder ka pata yaad rakhta hai.
+
 ## Dikkat aaye to
 
 | Dikkat | Kya karein |
