@@ -1,5 +1,6 @@
 """Runs everything together: NSE data updates, the Telegram bot, automatic messages,
-and the weekly buy list with paper trading."""
+the weekly buy list with paper trading, and keeping the computer awake while
+there is work."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from typing import Any
 import httpx
 
 from . import __version__
+from .awake import KeepAwake
 from .bot import Bot
 from .collector import Collector
 from .config import Settings
@@ -45,11 +47,13 @@ async def run(settings: Settings, calendar: MarketCalendar, config: TelegramConf
         notifier = Notifier(store, collector, calendar, bot.send)
         collector.indices_listeners.append(notifier.on_indices_update)
         collector.market_listeners.append(notifier.on_market_update)
+        keep_awake = KeepAwake(store, calendar, lambda: research.up_to_date)
         await _run_together(
             collector.run(),
             bot.run(),
             notifier.run(),
             research.run(),
+            keep_awake.run(),
             watch_for_stop(settings.stop_request_path),
         )
 

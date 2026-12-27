@@ -1,4 +1,4 @@
-"""start.bat and stop.bat themselves, on Windows only.
+"""start.bat, stop.bat and the autostart files themselves, on Windows only.
 
 They use the .venv in the project folder, the same one start.bat makes, so these
 tests run only where it exists, as in CI.
@@ -6,14 +6,16 @@ tests run only where it exists, as in CI.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
 import pytest
 
+from sharesathi import autostart
 from sharesathi.stopper import InstanceLock
 
-from .helpers import REPO, app_env, write_paired_config
+from .helpers import REPO, app_env, run_sharesathi, write_paired_config
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32" or not (REPO / ".venv" / "Scripts" / "python.exe").exists(),
@@ -21,13 +23,13 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _batch(name: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run a .bat file to the end. Its stdin is empty, so `pause` does not wait."""
+def _batch(name: str, env: dict[str, str], typed: str = "") -> subprocess.CompletedProcess[str]:
+    """Run a .bat file to the end. Its input ends after `typed`, so `pause` does not wait."""
     return subprocess.run(
         ["cmd", "/c", str(REPO / name)],
         cwd=REPO,
         env=env,
-        stdin=subprocess.DEVNULL,
+        input=typed,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -64,3 +66,57 @@ def test_start_bat_keeps_its_window_open_when_already_running(tmp_path):
 
     assert "pehle se chal raha hai" in result.stdout, result.stdout + result.stderr
     assert "Press any key" in result.stdout  # pause ran: the window waits for a key
+
+
+def test_pythonw_runs_the_app_in_the_background(tmp_path, telegram, background):
+    """The way the autostart task starts the app: no window, nothing asked."""
+    data = tmp_path / "data"
+    write_paired_config(data)
+    env = app_env(data, telegram.url)
+    pythonw = REPO / ".venv" / "Scripts" / "pythonw.exe"
+    app = background([str(pythonw), "-m", "sharesathi", "--background"], env)
+    app.wait_for_message(telegram, "Share Sathi chalu ho gaya", timeout=300)
+
+    stop = _batch("stop.bat", env)
+
+    assert stop.returncode == 0, stop.stdout + stop.stderr
+    assert "band ho gaya" in stop.stdout, stop.stdout
+    assert app.process.wait(timeout=60) == 0, app.output()
+
+
+@pytest.mark.skipif(
+    os.environ.get("GITHUB_ACTIONS") != "true",
+    reason="changes this computer's scheduled tasks and power settings, so it runs only in CI",
+)
+def test_autostart_on_then_off(tmp_path):
+    data = tmp_path / "data"
+    write_paired_config(data)
+    env = app_env(data)
+    before = autostart.read_wake_timers()
+    assert before is not None
+    try:
+        on = _batch("autostart_on.bat", env, typed="h\n")  # h: add the wake test too
+
+        assert on.returncode == 0, on.stdout + on.stderr
+        assert "Autostart chalu ho gaya" in on.stdout, on.stdout
+        assert "Test " in on.stdout and "baje chalega" in on.stdout, on.stdout
+        task = autostart._schtasks("/query", "/tn", autostart.TASK_NAME, "/xml")
+        assert task.returncode == 0, task.stdout + task.stderr
+        assert "<WakeToRun>true</WakeToRun>" in task.stdout, task.stdout
+        assert "<LogonTrigger>" in task.stdout and "<CalendarTrigger>" in task.stdout, task.stdout
+        assert "--background" in task.stdout, task.stdout
+        test_task = autostart._schtasks("/query", "/tn", autostart.TEST_TASK_NAME, "/xml")
+        assert test_task.returncode == 0, test_task.stdout + test_task.stderr
+        assert "--wake-test" in test_task.stdout, test_task.stdout
+        now = autostart.read_wake_timers()
+        assert now is not None and now[1:] == (1, 1), on.stdout
+
+        off = _batch("autostart_off.bat", env)
+
+        assert off.returncode == 0, off.stdout + off.stderr
+        assert "Autostart band ho gaya" in off.stdout, off.stdout
+        assert autostart._schtasks("/query", "/tn", autostart.TASK_NAME).returncode != 0
+        assert autostart._schtasks("/query", "/tn", autostart.TEST_TASK_NAME).returncode != 0
+        assert autostart.read_wake_timers() == before
+    finally:
+        run_sharesathi("--autostart", "off", env=env)  # never leave the tasks behind

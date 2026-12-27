@@ -68,6 +68,9 @@ class Research:
         # share without new data (suspended, say) is asked once per day, not every check
         self._asked_for: dict[str, date] = {}
         self._actions_due: set[str] = set()  # shares whose corporate actions to check now
+        # The newest session whose end-of-day data is all in and whose messages were
+        # worked out. Until it is today, the app keeps the computer awake in the evening.
+        self.up_to_date: date | None = None
 
     async def run(self) -> None:
         while True:
@@ -84,11 +87,14 @@ class Research:
         renames = await self._renames(now)
         if not members:
             return
-        changed = await self._update(members, renames, self.expected_day(now), now)
+        expected = self.expected_day(now)
+        changed, complete = await self._update(members, renames, expected, now)
         if changed or self.market is None:
             await self._rebuild(members)
         if self.market is not None:
             await self._publish(now)
+            if complete:
+                self.up_to_date = expected
 
     def expected_day(self, now: datetime) -> date:
         """The newest session whose end-of-day data should be out by `now`."""
@@ -127,8 +133,12 @@ class Research:
 
     async def _update(
         self, members: dict[str, str], renames: history.Renames, expected: date, now: datetime
-    ) -> bool:
-        """Download what is missing. True if anything new was saved."""
+    ) -> tuple[bool, bool]:
+        """Download what is missing.
+
+        Returns whether anything new was saved, and whether every share now has the
+        `expected` session's data (or NSE has none for it).
+        """
         ranges = await asyncio.to_thread(self._store.candle_ranges)
         start = expected - timedelta(days=HISTORY_DAYS)
         changed = False
@@ -139,12 +149,12 @@ class Research:
                 candles = await history.stock_candles(self._client, BENCHMARK, since, renames)
             except NseError as exc:
                 log.warning("%s history: %s", BENCHMARK, exc)
-                return False
+                return False, False
             if candles:
                 await asyncio.to_thread(self._store.save_candles, BENCHMARK, candles)
                 bench_last, changed = candles[-1].day, True
         if bench_last is None:
-            return changed
+            return changed, False
 
         needed = set(members) | self._held_in_paper()
         todo = [
@@ -158,7 +168,9 @@ class Research:
                 log.info("Downloading %d years of prices for %d shares", HISTORY_DAYS // 365, first_time)
             changed |= await self._download(todo, ranges, renames, start, bench_last)
         changed |= await self._update_actions(sorted(needed | {BENCHMARK}), renames, start, now)
-        return changed
+        # A share that could not be downloaded (NSE's firewall, an error) is asked again later.
+        complete = bench_last >= expected and all(self._asked_for.get(s) == bench_last for s in todo)
+        return changed, complete
 
     async def _download(
         self,

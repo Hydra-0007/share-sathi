@@ -386,6 +386,15 @@ def startup_message(now: datetime, status: MarketStatus) -> str:
     return _join("✅ <b>Share Sathi chalu ho gaya.</b>", status_block(status, now), "Commands dekhne ke liye /help bhejo.")
 
 
+def wake_test(now: datetime) -> str:
+    """Sent by the wake test that autostart_on.bat offers."""
+    return _join(
+        f"⏰ <b>Wake test: {clock(now)}</b>",
+        "Windows ne time par Share Sathi ka test chalaya, aur internet bhi mil gaya.",
+        "Agar laptop us waqt Sleep me tha, to wo apne aap jaag gaya. Subah 8:30 wala wake bhi aise hi chalega.",
+    )
+
+
 # ---------- your shares ----------
 
 NOT_AN_ORDER = "<i>Ye sirf aapka hisaab hai. Isse koi order nahi lagta.</i>"

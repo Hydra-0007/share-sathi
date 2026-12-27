@@ -52,6 +52,11 @@ class Settings:
     def stop_request_path(self) -> Path:
         return self.data_dir / "stop.request"
 
+    @property
+    def autostart_file(self) -> Path:
+        """What autostart_on.bat changed, so autostart_off.bat can put it back."""
+        return self.data_dir / "autostart.json"
+
 
 def load_settings() -> Settings:
     return Settings(

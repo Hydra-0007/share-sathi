@@ -9,7 +9,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from . import __version__
+from . import __version__, autostart
 from .app import run
 from .config import Settings, load_settings
 from .market_hours import MarketCalendar
@@ -21,7 +21,7 @@ from .stopper import (
     write_pid_file,
 )
 from .telegram_api import TelegramTokenError
-from .telegram_setup import ensure_config
+from .telegram_setup import ensure_config, load
 
 log = logging.getLogger("sharesathi")
 
@@ -34,22 +34,54 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m sharesathi", description="Share Sathi: NSE market updates on Telegram"
     )
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
         "--stop", action="store_true", help="stop the running app (stop.bat uses this)"
+    )
+    modes.add_argument(
+        "--background",
+        action="store_true",
+        help="run without a window and ask nothing (the autostart task uses this)",
+    )
+    modes.add_argument(
+        "--autostart",
+        choices=("on", "off"),
+        help="on Windows, start the app at login and at 8:30 AM on weekdays, waking the "
+        "computer from Sleep, or stop doing that (autostart_on.bat and autostart_off.bat)",
+    )
+    modes.add_argument(
+        "--wake-test",
+        action="store_true",
+        help="send a test message on Telegram (the wake test task uses this)",
     )
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
-        # Never crash on a character the console cannot show, such as an emoji in a name.
-        stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+        # pythonw.exe, which the autostart task uses, has no console, and then these are None.
+        if stream is not None:
+            # Never crash on a character the console cannot show, such as an emoji in a name.
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
 
     settings = load_settings()
     if args.stop:
         return request_stop(settings.lock_path, settings.pid_path, settings.stop_request_path)
+    if args.autostart == "on":
+        return autostart.turn_on(settings)
+    if args.autostart == "off":
+        return autostart.turn_off(settings)
+    if args.wake_test:
+        return autostart.wake_test(settings)
 
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     lock = InstanceLock(settings.lock_path)
     if not lock.acquire():
-        print("Share Sathi pehle se chal raha hai. Doosri kaali window dekho, ya Telegram par /market bhejo.")
+        if args.background:
+            # The autostart task ran while the app runs already, at 8:30 just to wake
+            # the computer. The running app carries on.
+            return 0
+        print(
+            "Share Sathi pehle se chal raha hai. Doosri kaali window dekho, ya Telegram par /market bhejo.\n"
+            "Autostart chalu ho to app bina window ke chalta hai. Use band karne ke liye stop.bat chalao."
+        )
         return ALREADY_RUNNING
     # A stop file left over from last time must not stop us right away.
     settings.stop_request_path.unlink(missing_ok=True)
@@ -57,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     # it for as long as the lock is held, even during the first-time Telegram setup.
     write_pid_file(settings.pid_path)
     try:
-        return _run_app(settings)
+        return _run_app(settings, background=args.background)
     except Exception:
         # Without this, the reason for a crash would be only in the console window.
         log.exception("Share Sathi stopped because of an unexpected error")
@@ -67,20 +99,30 @@ def main(argv: list[str] | None = None) -> int:
         lock.release()
 
 
-def _run_app(settings: Settings) -> int:
+def _run_app(settings: Settings, *, background: bool = False) -> int:
     _setup_logging(settings.log_path)
     try:
         calendar = MarketCalendar.from_file(settings.holidays_file)
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.error("Could not read %s: %s", settings.holidays_file.name, exc)
         print(f"{settings.holidays_file.name} padhne me dikkat: {exc}")
         return 1
-    config = ensure_config(settings.telegram_file, settings.telegram_api_url)
-    _disable_console_quick_edit()
-    log.info("Share Sathi %s starting", __version__)
-    print(
-        "Share Sathi chal raha hai. Ye window khuli rehne do. Minimize kar sakte ho.\n"
-        "Band karne ke liye stop.bat chalao, ya is window me Ctrl+C dabao.\n"
-    )
+    if background:
+        # There is no window to ask for a token in, so the setup must be done already.
+        saved = load(settings.telegram_file)
+        if saved is None or saved.chat_id is None:
+            log.error("Telegram is not set up yet, so the app cannot start in the background. Run start.bat once.")
+            return 1
+        config = saved
+        log.info("Share Sathi %s starting in the background", __version__)
+    else:
+        config = ensure_config(settings.telegram_file, settings.telegram_api_url)
+        _disable_console_quick_edit()
+        log.info("Share Sathi %s starting", __version__)
+        print(
+            "Share Sathi chal raha hai. Ye window khuli rehne do. Minimize kar sakte ho.\n"
+            "Band karne ke liye stop.bat chalao, ya is window me Ctrl+C dabao.\n"
+        )
     try:
         asyncio.run(run(settings, calendar, config))
     except (KeyboardInterrupt, StopRequested):
@@ -97,13 +139,17 @@ def _run_app(settings: Settings) -> int:
 
 def _setup_logging(path: Path) -> None:
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
-    console = logging.StreamHandler()
-    console.setLevel(logging.WARNING)  # the window shows only problems; the file has everything
-    log_file = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
-    for handler in (console, log_file):
+    handlers: list[logging.Handler] = [
+        RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    ]
+    if sys.stderr is not None:  # None under pythonw.exe, which has no window
+        console = logging.StreamHandler()
+        console.setLevel(logging.WARNING)  # the window shows only problems; the file has everything
+        handlers.append(console)
+    for handler in handlers:
         handler.setFormatter(formatter)
     root = logging.getLogger()
-    root.handlers[:] = [console, log_file]
+    root.handlers[:] = handlers
     root.setLevel(logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)  # it logs every request at INFO
 
