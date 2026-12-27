@@ -27,6 +27,9 @@ class Settings:
     indices_interval: int  # seconds between index updates in market hours
     stocks_interval: int  # seconds between full stock scans in market hours
     idle_interval: int  # seconds between checks while the market is closed
+    # start.bat sets up autostart on Windows. SHARESATHI_AUTOSTART=0 turns that off,
+    # so the tests never change the computer's scheduled tasks.
+    autostart: bool
 
     @property
     def db_path(self) -> Path:
@@ -54,7 +57,7 @@ class Settings:
 
     @property
     def autostart_file(self) -> Path:
-        """What autostart_on.bat changed, so autostart_off.bat can put it back."""
+        """The power setting start.bat changed, so autostart_off.bat can put it back."""
         return self.data_dir / "autostart.json"
 
 
@@ -77,6 +80,7 @@ def load_settings() -> Settings:
         indices_interval=_env_int("SHARESATHI_INDICES_INTERVAL", 60, minimum=30),
         stocks_interval=_env_int("SHARESATHI_STOCKS_INTERVAL", 120, minimum=60),
         idle_interval=_env_int("SHARESATHI_IDLE_INTERVAL", 1800, minimum=300),
+        autostart=os.environ.get("SHARESATHI_AUTOSTART", "").strip() != "0",
     )
 
 

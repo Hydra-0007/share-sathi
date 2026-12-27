@@ -58,6 +58,18 @@ async def run(settings: Settings, calendar: MarketCalendar, config: TelegramConf
         )
 
 
+async def pair(settings: Settings, calendar: MarketCalendar, config: TelegramConfig) -> None:
+    """start.bat's first-time setup: show the link, and wait until your Telegram is connected."""
+    store = Store(settings.db_path)
+    store.init()
+    timeout = httpx.Timeout(30.0, connect=10.0)
+    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as http:
+        collector = Collector(settings, calendar, McpClient(http, settings.nse_live_url), http, store)
+        api = TelegramApi(http, config.token, settings.telegram_api_url)
+        bot = Bot(api, config, settings.telegram_file, store, collector, calendar)
+        await bot.run(until_paired=True)
+
+
 async def _run_together(*jobs: Coroutine[Any, Any, None]) -> None:
     """Run jobs that never end. If one fails, stop the others and raise its error."""
     tasks = [asyncio.create_task(job) for job in jobs]
